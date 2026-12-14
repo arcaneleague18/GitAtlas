@@ -98,7 +98,7 @@ function ActionPreviewPanelComponent({
   const [allowDivergeCommit, setAllowDivergeCommit] = useState(false);
 
   // Merge strategy state
-  const [mergeStrategy, setMergeStrategy] = useState<'ff' | 'no-ff' | 'ff-only'>('ff');
+  const [mergeStrategy, setMergeStrategy] = useState<'ff' | 'no-ff' | 'ff-only' | 'squash'>('ff');
   const [mergeMessage, setMergeMessage] = useState('');
 
   // Rebase options state
@@ -173,6 +173,7 @@ function ActionPreviewPanelComponent({
         trackingBranchName.trim(),
         switchAfterCreate,
         {
+          squash: mergeStrategy === 'squash',
           tagName: tagName.trim(),
           pushTag: pushAllTags ? 'all' : selectedPushTag.trim(),
           pushRemote: pushTagRemote,
@@ -188,6 +189,7 @@ function ActionPreviewPanelComponent({
       shortHead,
       currentBranch,
       targetShort,
+      mergeStrategy,
       trackingBranchName,
       switchAfterCreate,
       tagName,
@@ -517,13 +519,21 @@ function ActionPreviewPanelComponent({
                 <span className="merge-strategy-desc">Merge only if fast-forward is possible, fail otherwise</span>
               </div>
             </label>
+            <label className={`merge-strategy-option ${mergeStrategy === 'squash' ? 'selected' : ''}`}>
+              <input type="radio" name="mergeStrategy" value="squash"
+                checked={mergeStrategy === 'squash'} onChange={() => setMergeStrategy('squash')} />
+              <div className="merge-strategy-content">
+                <span className="merge-strategy-name">Squash merge</span>
+                <span className="merge-strategy-desc">Combine changes into one commit. Commit or stash tracked changes first.</span>
+              </div>
+            </label>
           </div>
           {mergeStrategy !== 'ff-only' && (
             <div className="merge-message-input-container" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div className="action-preview-section-label" style={{ margin: 0 }}>Custom Merge Message (optional)</div>
               <textarea
                 className="inspector-message-editor"
-                placeholder="Leave blank for default Git merge message..."
+                placeholder={mergeStrategy === 'squash' ? 'Squash merge ' + targetShort : 'Leave blank for default Git merge message...'}
                 value={mergeMessage}
                 onChange={(e) => setMergeMessage(e.target.value)}
               />
@@ -936,6 +946,7 @@ function getGraphImpact(
   extraName?: string,
   shouldSwitch?: boolean,
   tagOptions?: {
+    squash?: boolean;
     tagName?: string;
     pushTag?: string;
     pushRemote?: string;
@@ -971,7 +982,7 @@ function getGraphImpact(
     case 'merge':
       return [
         { icon: '⤵', text: `${details.label} will be merged into ${branchDisplay}` },
-        { icon: '●', text: 'A new merge commit will be created on the current branch' },
+        { icon: '●', text: tagOptions?.squash ? 'One single-parent commit will be created. The source branch stays unchanged.' : 'Git will fast-forward or create a merge commit according to the strategy.' },
         { icon: '📂', text: 'Working directory may have conflicts to resolve' },
       ];
 
@@ -1143,7 +1154,7 @@ function getGitCommands(
   details: NodeDetails,
   currentBranch: string | null,
   headHash: string,
-  mergeStrategy?: 'ff' | 'no-ff' | 'ff-only',
+  mergeStrategy?: 'ff' | 'no-ff' | 'ff-only' | 'squash',
   pushMode?: string,
   mergeMessage?: string,
   actionArgs?: any
@@ -1184,6 +1195,10 @@ function getGitCommands(
     }
 
     case 'merge': {
+      if (mergeStrategy === 'squash') {
+        const message = mergeMessage?.trim() || 'Squash merge ' + (isBranch ? label : details.hash || ref);
+        return ['git merge --squash -- ' + ref, 'git commit -m ' + JSON.stringify(message)];
+      }
       const strategyFlag =
         mergeStrategy === 'no-ff' ? ' --no-ff' :
         mergeStrategy === 'ff-only' ? ' --ff-only' : '';

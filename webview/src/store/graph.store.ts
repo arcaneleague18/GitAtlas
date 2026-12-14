@@ -72,6 +72,8 @@ export interface GraphStoreState {
   branchCount: number;
   hasMore: boolean;
   showLostCommits: boolean;
+  lostSelection: ReadonlySet<string> | null;
+  setLostSelection: (selection: ReadonlySet<string> | null) => void;
   showStashes: boolean;
   branchColors: BranchLegendItem[];
   remotes: readonly RawRemote[];
@@ -229,6 +231,8 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
   branchCount: 0,
   hasMore: false,
   showLostCommits: false,
+  lostSelection: null,
+  setLostSelection: (lostSelection) => set({ lostSelection }),
   showStashes: true,
   branchColors: [],
   remotes: [],
@@ -612,6 +616,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
       const { nodes: layoutedNodes, edges: layoutedEdges } = await computeLayoutAsync(flowNodes, flowEdges, layoutOptions);
       if (generation !== layoutGeneration) return;
 
+      const selection = get().lostSelection;
       const currentSelectedId = get().selectedNodeId;
       const isSelectedNodeDeleted = currentSelectedId && !graphNodeMap.has(currentSelectedId);
 
@@ -629,6 +634,13 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
         remotes: graph.remotes ?? [],
         hasMore: graph.hasMore ?? false,
         graphNodes: graphNodeMap,
+        showLostCommits: graph.showLostCommits ?? get().showLostCommits,
+        lostSelection: selection && graph.showLostCommits
+          ? new Set([...selection].filter(id => {
+              const data = graphNodeMap.get(id)?.data;
+              return data?.kind === 'commit' && data.isOrphaned;
+            }))
+          : null,
         ...(isSelectedNodeDeleted && {
           selectedNodeId: null,
           isInspectorOpen: false,
@@ -706,7 +718,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
   },
 
   setShowLostCommits: (show: boolean) => {
-    set({ showLostCommits: show });
+    set({ showLostCommits: show, lostSelection: null });
     // Note: The actual graph update is triggered by Toolbar via postMessage
   },
 

@@ -46,6 +46,7 @@ function CommitNodeComponent({ id, data }: NodeProps) {
     state.selectedNodeId === id ? state.validActions.length : 0
   );
 
+  const marked = useGraphStore(state => state.lostSelection?.has(id));
   const githubContext = useGraphStore((state) => state.githubContext);
   const ciStatus = githubContext?.commitStatuses[nodeData.hash];
   
@@ -65,7 +66,7 @@ function CommitNodeComponent({ id, data }: NodeProps) {
 
   return (
     <motion.div
-      className={`commit-node ${nodeData.isSelected ? 'selected' : ''} ${nodeData.isOrphaned ? 'orphaned' : ''} ${nodeData.isHead ? 'is-head' : ''}`}
+      className={`commit-node ${marked ? 'marked-for-deletion' : ''} ${nodeData.isSelected ? 'selected' : ''} ${nodeData.isOrphaned ? 'orphaned' : ''} ${nodeData.isHead ? 'is-head' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       initial={{ opacity: 0, scale: 0.8 }}

@@ -149,3 +149,62 @@ test('SSE decoder preserves text and tool arguments across every byte boundary',
     assert.deepEqual(received, events, `split at byte ${split}`);
   }
 });
+
+async function withGitRepo(run) {
+  const { GitService } = await load('src/services/git.service.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-atlas-graph-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-b', 'main');
+    git('config', 'user.name', 'Graph Test');
+    git('config', 'user.email', 'test@example.com');
+    git('commit', '--allow-empty', '-m', 'base');
+    await run(new GitService(root, { appendLine() {} }), git, root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('squash combines changes into one single-parent commit and protects staged work', () =>
+  withGitRepo(async (service, git, root) => {
+    const base = git('rev-parse', 'HEAD');
+    git('switch', '-qc', 'topic');
+    for (const name of ['one', 'two']) {
+      fs.writeFileSync(path.join(root, name), name);
+      git('add', name);
+      git('commit', '-m', name);
+    }
+    git('switch', '-q', 'main');
+    fs.writeFileSync(path.join(root, 'other'), 'other');
+    git('add', 'other');
+    await assert.rejects(service.merge('topic', 'squash'), /stash/);
+    git('restore', '--staged', 'other');
+    await service.merge('topic', 'squash', 'Combined');
+    assert.equal(git('log', '-1', '--format=%P %s'), base + ' Combined');
+    assert.equal(git('diff', 'topic', 'HEAD'), '');
+    await assert.rejects(service.merge('topic', 'squash'), /No changes/);
+  }));
+
+test('lost commit cleanup deletes only requested HEAD entries and checks recovery before deletion', () =>
+  withGitRepo(async (service, git) => {
+    const base = git('rev-parse', 'HEAD');
+    const ids = ['one', 'two', 'three', 'four'].map(name => {
+      git('commit', '--allow-empty', '-m', name);
+      return git('rev-parse', 'HEAD');
+    });
+    git('switch', '-q', '--detach', 'HEAD');
+    git('switch', '-q', 'main');
+    git('reset', '--keep', base);
+    const branchLog = git('reflog', 'show', '--format=%H', 'main');
+    assert.equal((await service.getLog(1, true)).filter(c => c.isOrphaned).length, 1);
+    await service.deleteLostCommits([ids[3]]);
+    assert.deepEqual([...(await service.getLostCommits()).keys()], ids.slice(0, 3).reverse());
+    git('tag', 'recovered', ids[0]);
+    await assert.rejects(service.deleteLostCommits([ids[1], ids[0]]), /changed/);
+    assert.equal((await service.getLostCommits()).size, 2);
+    await service.deleteLostCommits([ids[1], ids[2]]);
+    assert.equal((await service.getLostCommits()).size, 0);
+    assert.equal(git('reflog', 'show', '--format=%H', 'main'), branchLog);
+    assert.equal(git('reflog', '--format=%H'), [base, ids[0], base].join('\n'));
+    assert.equal(git('rev-parse', 'HEAD'), base);
+  }));

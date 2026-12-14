@@ -190,6 +190,13 @@ export function NodeInspector() {
   // Show preview panel instead of immediately executing
   const handleAction = useCallback(
     (kind: EdgeKind, args?: any) => {
+      if (kind === 'delete-commit' && selectedNodeDetails) {
+        const data = graphNodes.get(selectedNodeDetails.nodeId)?.data;
+        if (data?.kind === 'commit' && data.isOrphaned) {
+          postMessage({ type: 'delete-lost-commits', hashes: [data.hash] });
+          return;
+        }
+      }
       // Interactive rebase
       if (kind === 'rebase-interactive' && selectedNodeDetails) {
         const isBranch = selectedNodeDetails.kind === 'branch' || selectedNodeDetails.kind === 'remote-branch';
@@ -307,7 +314,7 @@ export function NodeInspector() {
         }
       }
     },
-    [validActions, selectedNodeDetails, currentBranch, commitIdentity]
+    [validActions, selectedNodeDetails, currentBranch, commitIdentity, graphNodes]
   );
 
   // Execute the pending action

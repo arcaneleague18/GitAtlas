@@ -76,6 +76,8 @@ function ToolbarComponent() {
     headHash,
     hasMore,
     showLostCommits,
+    lostSelection,
+    setLostSelection,
     setShowLostCommits,
     showStashes,
     setShowStashes,
@@ -1221,6 +1223,41 @@ function ToolbarComponent() {
         >
           ⟳
         </button>
+        {showLostCommits && (
+          <div style={{ position: 'relative' }}>
+            <button
+              className="toolbar-button"
+              title="Delete lost commits"
+              aria-label="Delete lost commits"
+              aria-expanded={!!lostSelection}
+              onClick={() => {
+                if (lostSelection) return setLostSelection(null);
+                const current = nodes.find(n => n.id === selectedNodeId && n.data.isOrphaned);
+                selectNode(null);
+                setLostSelection(new Set(current ? [current.id] : []));
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+              </svg>
+            </button>
+            {lostSelection && (
+              <div className="rebase-toolbar-dropdown lost-commit-menu">
+                <strong>Delete lost commits</strong>
+                <span>Click a striped commit to select it.<br />Ctrl/Cmd + click toggles multiple.</span>
+                <button disabled={!lostSelection.size} onClick={() =>
+                  postMessage({ type: 'delete-lost-commits', hashes: [...lostSelection] })}>
+                  Delete selected ({lostSelection.size})
+                </button>
+                <button disabled={!nodes.some(n => n.data.isOrphaned)} onClick={() =>
+                  postMessage({ type: 'delete-lost-commits', hashes: 'all' })}>
+                  Delete all lost commits
+                </button>
+                <button onClick={() => setLostSelection(null)}>Done</button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom-left status bar */}

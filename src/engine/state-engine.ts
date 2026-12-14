@@ -147,42 +147,6 @@ export class RepositoryStateEngine extends DisposableBase {
       commitTags.set(tag.targetHash, existing);
     }
 
-    // ── Reachability analysis ──────────────────────────────
-    // Build a set of all commits reachable from any branch, tag, or HEAD.
-    const reachableHashes = new Set<string>();
-
-    if (this._showLostCommits) {
-      // Collect all "root" hashes: branch tips, tag targets, HEAD
-      const rootHashes = new Set<string>();
-      rootHashes.add(head.hash);
-      for (const branch of branches) {
-        // Find full hash for branch tip
-        const fullHash = findFullHash(commits, branch.tipHash);
-        if (fullHash) rootHashes.add(fullHash);
-      }
-      for (const tag of tags) {
-        const fullHash = findFullHash(commits, tag.targetHash);
-        if (fullHash) rootHashes.add(fullHash);
-      }
-
-      // BFS from roots through parent links
-      const commitMap = new Map(commits.map((c) => [c.hash, c]));
-      const queue = [...rootHashes];
-      while (queue.length > 0) {
-        const hash = queue.pop()!;
-        if (reachableHashes.has(hash)) continue;
-        reachableHashes.add(hash);
-        const commit = commitMap.get(hash);
-        if (commit) {
-          for (const parentHash of commit.parentHashes) {
-            if (!reachableHashes.has(parentHash)) {
-              queue.push(parentHash);
-            }
-          }
-        }
-      }
-    }
-
     // Build commit nodes
     for (const commit of commits) {
       let branchesOnCommit = commitBranches.get(commit.shortHash) ?? commitBranches.get(commit.hash) ?? [];
@@ -201,8 +165,6 @@ export class RepositoryStateEngine extends DisposableBase {
 
       const tagsOnCommit = commitTags.get(commit.shortHash) ?? commitTags.get(commit.hash) ?? [];
 
-      // Determine if orphaned (only relevant when showLostCommits is active)
-      const isOrphaned = this._showLostCommits && !reachableHashes.has(commit.hash);
 
       const commitNode: GraphNode = {
         id: commit.hash,
@@ -222,7 +184,7 @@ export class RepositoryStateEngine extends DisposableBase {
           branches: branchesOnCommit,
           tags: tagsOnCommit,
           filesChanged: 0, // Lazy-loaded for performance
-          isOrphaned,
+          isOrphaned: commit.isOrphaned === true,
         } satisfies CommitNodeData,
       };
 
@@ -428,6 +390,7 @@ export class RepositoryStateEngine extends DisposableBase {
       state: graph.state,
       timestamp: graph.timestamp,
       remotes: graph.remotes,
+      showLostCommits: this._showLostCommits,
       hasMore: this._currentMaxCount < 10000 && this._totalCommitsAvailable >= this._currentMaxCount,
       rebaseProgress: graph.rebaseProgress,
     };

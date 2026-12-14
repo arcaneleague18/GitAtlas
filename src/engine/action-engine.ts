@@ -280,7 +280,13 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
   }
 
   // ── Delete Commit ──
-  actions.push({
+  actions.push(data.isOrphaned ? {
+    kind: 'delete-commit',
+    label: 'Delete Lost Commit',
+    description: 'Remove this commit from the HEAD reflog',
+    enabled: true,
+    isDangerous: true,
+  } : {
     kind: 'delete-commit',
     label: 'Delete Commit',
     description: isMergeCommit

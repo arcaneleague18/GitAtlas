@@ -61,6 +61,9 @@ export function GraphView() {
     validActions,
     previewState,
     showStashes,
+    lostSelection,
+    setLostSelection,
+    selectedNodeId,
   } = useGraphStore();
 
   const [nodes, setNodes, onNodesChange] = useNodesState(storeNodes);
@@ -130,17 +133,29 @@ export function GraphView() {
 
   // Handle node click → select and notify extension
   const onNodeClick = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
+    (event: React.MouseEvent, node: Node) => {
+      const multi = event.ctrlKey || event.metaKey;
+      if (node.data.isOrphaned && (lostSelection || multi)) {
+        const previous = storeNodes.find(n => n.id === selectedNodeId && n.data.isOrphaned);
+        const next = new Set(multi ? lostSelection ?? (previous ? [previous.id] : []) : []);
+        if (next.has(node.id)) next.delete(node.id);
+        else next.add(node.id);
+        selectNode(null);
+        setLostSelection(next);
+        return;
+      }
+      if (lostSelection) return;
       selectNode(node.id);
       postMessage({ type: 'node-selected', nodeId: node.id });
     },
-    [selectNode]
+    [selectNode, lostSelection, setLostSelection, selectedNodeId, storeNodes]
   );
 
   // Handle pane click → deselect
   const onPaneClick = useCallback(() => {
     selectNode(null);
-  }, [selectNode]);
+    setLostSelection(null);
+  }, [selectNode, setLostSelection]);
 
   // Minimap node color based on branch color
   const minimapNodeColor = useCallback(

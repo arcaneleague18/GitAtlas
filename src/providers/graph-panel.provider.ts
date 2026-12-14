@@ -31,6 +31,7 @@ import type {
 
 export class GraphPanelProvider extends DisposableBase {
   private panel: vscode.WebviewPanel | null = null;
+  private deletingLostCommits = false;
   private webviewReady = false;
   private pendingMessages: ExtensionToWebviewMessage[] = [];
 
@@ -410,6 +411,34 @@ export class GraphPanelProvider extends DisposableBase {
           }
         })();
         break;
+
+      case 'delete-lost-commits': {
+        if (this.deletingLostCommits) break;
+        this.deletingLostCommits = true;
+        try {
+          const hashes = message.hashes === 'all'
+            ? [...(await this.gitService.getLostCommits()).keys()]
+            : [...new Set(message.hashes)];
+          if (!hashes.length) {
+            void vscode.window.showInformationMessage('No lost commits to delete.');
+            break;
+          }
+          const summary = hashes.length === 1 ? 'lost commit ' + hashes[0]!.slice(0, 8)
+            : (message.hashes === 'all' ? 'all ' : '') + hashes.length + ' lost commits';
+          const choice = await vscode.window.showWarningMessage(
+            'Delete ' + summary + '?',
+            { modal: true, detail: 'This removes matching HEAD reflog entries and can make recovery impossible. Other reflogs and Git objects are left intact.' },
+            'Delete'
+          );
+          if (choice === 'Delete') await this.gitService.deleteLostCommits(hashes);
+        } catch (error) {
+          void vscode.window.showErrorMessage('Lost commit cleanup failed: ' + String(error));
+        } finally {
+          this.deletingLostCommits = false;
+          await this.stateEngine.buildGraph();
+        }
+        break;
+      }
 
       case 'toggle-lost-commits':
         this.stateEngine.setShowLostCommits(message.enabled);

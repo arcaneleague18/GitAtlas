@@ -172,7 +172,7 @@ export class ActionExecutor {
       if (action === 'merge') {
         try {
           const repoState = await this.gitService.getRepositoryState();
-          if (repoState === 'merging') {
+          if (repoState === 'merging' || (args?.mergeStrategy === 'squash' && (await this.gitService.getConflictedFiles()).length > 0)) {
             isMergeConflict = true;
           }
         } catch { /* ignore */ }
@@ -184,7 +184,9 @@ export class ActionExecutor {
         );
       } else if (isMergeConflict) {
         vscode.window.showWarningMessage(
-          'Git Atlas: Merge paused due to conflicts. Resolve and stage conflicts, then complete the merge.'
+          args?.mergeStrategy === 'squash'
+            ? 'Git Atlas: Resolve and stage conflicts, then commit the squash manually.'
+            : 'Git Atlas: Merge paused due to conflicts. Resolve and stage conflicts, then complete the merge.'
         );
         try {
           const conflictedFiles = await this.gitService.getConflictedFiles();
@@ -476,7 +478,7 @@ export class ActionExecutor {
       }
       case 'merge': {
         const ref = node.kind === 'branch' || node.kind === 'remote-branch' ? branchName : hash;
-        const mergeStrategy = args?.mergeStrategy as 'ff' | 'no-ff' | 'ff-only' | undefined;
+        const mergeStrategy = args?.mergeStrategy as 'ff' | 'no-ff' | 'ff-only' | 'squash' | undefined;
         const mergeMessage = args?.mergeMessage as string | undefined;
         await this.gitService.merge(ref, mergeStrategy, mergeMessage);
         break;

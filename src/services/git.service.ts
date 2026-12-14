@@ -267,41 +267,49 @@ export class GitService {
     return commits;
   }
 
-  /**
-   * Fetch commits reachable only via the reflog.
-   * Uses `git reflog` to get hashes, then `git log` to get full data
-   * for any that aren't already in the normal `--all` output.
-   *
-   * @param knownHashes Hashes already in the main log — skip these to avoid
-   *   redundant git queries.
-   */
+  // Match the HEAD reflog against Git's full reachability walk. A truncated
+  // graph cannot tell whether a commit is protected by another ref.
+  async getLostCommits(): Promise<Map<string, number[]>> {
+    const unreachable = new Set((await this.exec(['rev-list', '--reflog', '--not', '--all'])).trim().split(/\r?\n/));
+    const lost = new Map<string, number[]>();
+    if (!unreachable.size || unreachable.has('')) return lost;
+    const entries = await this.exec(['reflog', 'show', '--format=%H', 'HEAD']);
+    entries.trim().split(/\r?\n/).forEach((hash, index) => {
+      if (!hash || !unreachable.has(hash)) return;
+      const indexes = lost.get(hash) ?? [];
+      indexes.push(index);
+      lost.set(hash, indexes);
+    });
+    return lost;
+  }
+
+  async deleteLostCommits(hashes: readonly string[]): Promise<void> {
+    const lost = await this.getLostCommits();
+    const indexes = [...new Set(hashes)].flatMap(hash => {
+      const matches = lost.get(hash);
+      if (!matches) throw new Error('Lost commits changed. Refresh and select them again.');
+      return matches.map(index => ({ index, hash }));
+    });
+    // Oldest first so removing an entry never shifts a pending selector.
+    indexes.sort((a, b) => b.index - a.index);
+    for (let i = 0; i < indexes.length; i += 500) {
+      const batch = indexes.slice(i, i + 500);
+      const selectors = batch.map(({ index }) => 'HEAD@{' + index + '}');
+      const actual = (await this.exec(['rev-parse', ...selectors])).trim().split(/\r?\n/);
+      if (batch.some(({ hash }, i) => actual[i] !== hash)) {
+        throw new Error('HEAD reflog changed. Refresh and select lost commits again.');
+      }
+      await this.exec(['reflog', 'delete', '--rewrite', ...selectors]);
+    }
+  }
+
   private async getReflogCommits(
     maxCount: number,
     format: string,
     knownHashes: Set<string>
   ): Promise<RawCommit[]> {
-    let reflogOutput: string;
-    try {
-      reflogOutput = await this.exec([
-        'reflog',
-        '--format=%H',
-        `--max-count=${maxCount}`,
-      ]);
-    } catch {
-      return [];
-    }
-
-    // Deduplicate and filter out hashes already in the main log
-    const allHashes = reflogOutput.trim().split('\n').filter(Boolean);
-    const uniqueNewHashes: string[] = [];
-    const seen = new Set<string>();
-    for (const h of allHashes) {
-      if (!seen.has(h) && !knownHashes.has(h)) {
-        seen.add(h);
-        uniqueNewHashes.push(h);
-      }
-    }
-    if (uniqueNewHashes.length === 0) return [];
+    const lost = await this.getLostCommits();
+    const uniqueNewHashes = [...lost.keys()].filter(hash => !knownHashes.has(hash)).slice(0, maxCount);
 
     // Batch hashes to avoid exceeding OS command-line argument limits
     // (Windows ~32K chars; each hash is 40 chars + space = ~41 chars)
@@ -331,6 +339,7 @@ export class GitService {
       for (const record of records) {
         const fields = record.split(FIELD_SEP);
         results.push({
+          isOrphaned: true,
           hash: fields[0] ?? '',
           shortHash: fields[1] ?? '',
           parentHashes: (fields[2] ?? '').split(' ').filter(Boolean),
@@ -753,7 +762,18 @@ export class GitService {
     await this.exec(['push', remote, '--delete', branch]);
   }
 
-  async merge(ref: string, strategy?: 'ff' | 'no-ff' | 'ff-only', message?: string): Promise<void> {
+  async merge(ref: string, strategy?: 'ff' | 'no-ff' | 'ff-only' | 'squash', message?: string): Promise<void> {
+    if (strategy === 'squash') {
+      if ((await this.exec(['status', '--porcelain', '--untracked-files=no'])).trim()) {
+        throw new Error('Commit or stash tracked changes before a squash merge.');
+      }
+      await this.exec(['merge', '--squash', '--', ref]);
+      if (!(await this.exec(['diff', '--cached', '--name-only'])).trim()) {
+        throw new Error('No changes to squash into the current branch.');
+      }
+      await this.exec(['commit', '-m', message?.trim() || 'Squash merge ' + ref]);
+      return;
+    }
     const args = ['merge'];
     if (strategy === 'no-ff') {
       args.push('--no-ff');

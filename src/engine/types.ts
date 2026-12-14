@@ -411,6 +411,7 @@ export type WebviewToExtensionMessage =
       rebase?: boolean;
       autostash?: boolean;
     }
+  | { type: 'delete-lost-commits'; hashes: string[] | 'all' }
   | { type: 'toggle-lost-commits'; enabled: boolean }
   | { type: 'load-more' }
   | { type: 'edit-remote-url' }
@@ -457,6 +458,7 @@ export interface SerializedGraph {
   readonly state: RepositoryState;
   readonly timestamp: number;
   readonly hasMore?: boolean;
+  readonly showLostCommits?: boolean;
   readonly remotes: readonly RawRemote[];
   readonly rebaseProgress?: RebaseProgress;
 }
@@ -466,6 +468,7 @@ export interface SerializedGraph {
 // ============================================================
 
 export interface RawCommit {
+  isOrphaned?: boolean;
   hash: string;
   shortHash: string;
   parentHashes: string[];

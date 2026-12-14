@@ -1678,3 +1678,35 @@
 
 
 
+
+.commit-node.orphaned.marked-for-deletion {
+  outline: 3px solid var(--text-danger);
+  outline-offset: 3px;
+  opacity: 1;
+}
+
+.lost-commit-menu {
+  padding: 12px;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.lost-commit-menu span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.lost-commit-menu button {
+  padding: 7px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-danger);
+  cursor: pointer;
+}
+
+.lost-commit-menu button:last-child { color: var(--text-primary); }
+.lost-commit-menu button:enabled:hover { background: var(--bg-hover); }
+.lost-commit-menu button:disabled { opacity: .5; cursor: default; }
