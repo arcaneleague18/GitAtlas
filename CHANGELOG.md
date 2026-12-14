@@ -2,6 +2,17 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
+## [0.2.7] - 2026-12-14
+
+### Added
+- **Squash merge** combines changes into one commit on the current branch with an optional custom message. Commit or stash tracked changes first. If conflicts occur, resolve them, stage the files, and commit manually.
+- **Lost commit cleanup** lets you delete a single lost commit from the inspector or use the toolbar trash button with **Show Lost Commits** enabled. Click to select one commit or Ctrl/Cmd-click to select several. **Delete all lost commits** includes commits beyond the loaded graph. After confirmation, Git Atlas removes matching HEAD reflog entries, which can make recovery impossible. Other reflogs and Git objects remain intact.
+- **Commit identity profiles** let you save and select a name and email in the commit panel. Use a profile for a commit without changing Git settings, or explicitly apply it to the repository or global Git configuration.
+- **Progress notifications** stay visible while Git operations such as commits, pushes, and history rewrites run.
+
+### Fixed
+- **Lost commit detection** now checks reachability across all Git refs, so a truncated graph no longer causes reachable commits to appear lost. Git Atlas checks again before deletion to protect commits recovered since selection.
+
 ## [0.2.6] - 2026-11-22
 
 ### Changed
