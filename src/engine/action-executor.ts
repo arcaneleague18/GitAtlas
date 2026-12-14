@@ -17,6 +17,7 @@ import { RepositoryStateEngine } from './state-engine.js';
 import { parseGitError, explainGitErrorWithAi } from './error-parser.js';
 import type { EdgeKind } from './types.js';
 import { commitStagedWithGuard } from './commit-guard.js';
+import { withActionProgress } from '../utils/action-progress.js';
 
 export class ActionExecutor {
   constructor(
@@ -43,6 +44,7 @@ export class ActionExecutor {
       return { mergeConflicts: false };
     }
 
+    let graphRefreshed = false;
     try {
       // 1. Send Preview to Webview
       postMessage({
@@ -59,14 +61,16 @@ export class ActionExecutor {
 
       // 3. Execute
       let wasPushed = false;
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: `Git: ${this.getVerb(action)}...`,
-          cancellable: false,
-        },
-        async () => {
+      const verb = action === 'push' && args?.pushMode === 'force'
+        ? 'Force-pushing'
+        : action === 'push' && args?.pushMode === 'force-with-lease'
+          ? 'Force-pushing with lease'
+          : this.getVerb(action);
+      await withActionProgress(
+        `${verb}…`,
+        async report => {
           if (action === 'delete-commit' || action === 'reword') {
+            report('Checking remote commit status…');
             const hash = (node.data as any).hash || node.id;
             try {
               wasPushed = await this.gitService.isCommitPushed(hash);
@@ -74,7 +78,11 @@ export class ActionExecutor {
               // ignore
             }
           }
+          report(`${verb} — Git is running…`);
           await this.executeCommand(action, node, args);
+          report('Refreshing repository graph…');
+          await this.stateEngine.buildGraph();
+          graphRefreshed = true;
         }
       );
 
@@ -90,7 +98,11 @@ export class ActionExecutor {
         );
         if (choice === forcePush) {
           try {
-            await this.gitService.forcePushWithLease(graph.currentBranch);
+            await withActionProgress(`Force-pushing "${graph.currentBranch}" with lease…`, async report => {
+              await this.gitService.forcePushWithLease(graph.currentBranch!);
+              report('Refreshing repository graph…');
+              await this.stateEngine.buildGraph();
+            });
             vscode.window.showInformationMessage(
               `Git Atlas: Force-pushed "${graph.currentBranch}" to remote with --force-with-lease.`
             );
@@ -234,7 +246,12 @@ export class ActionExecutor {
     } finally {
       // 6. Cleanup & Refresh
       postMessage({ type: 'clear-preview' });
-      await this.stateEngine.buildGraph();
+      if (!graphRefreshed) {
+        await withActionProgress('Refreshing repository…', async report => {
+          report('Refreshing repository graph…');
+          await this.stateEngine.buildGraph();
+        });
+      }
     }
 
     // 7. After merge or rebase, check if conflicts exist

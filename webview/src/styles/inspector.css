@@ -1,3 +1,84 @@
+.commit-identity-picker {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+
+.commit-identity-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.commit-identity-picker select,
+.commit-identity-picker input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--vscode-input-border, #454545);
+  border-radius: 4px;
+  background: var(--vscode-input-background, #252526);
+  color: var(--vscode-input-foreground, #cccccc);
+  font: inherit;
+}
+
+.commit-identity-row select {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.commit-identity-picker button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 7px 10px;
+  border: 1px solid var(--vscode-button-border, #454545);
+  border-radius: 4px;
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #ffffff);
+  font: inherit;
+  cursor: pointer;
+}
+
+.commit-identity-picker button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.commit-identity-picker :is(button, input, select):focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 2px;
+}
+
+.commit-identity-picker small {
+  color: var(--vscode-descriptionForeground, #aaaaaa);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.commit-identity-editor,
+.commit-identity-editor label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.commit-identity-editor {
+  border-top: 1px solid var(--vscode-input-border, #454545);
+  padding-top: 12px;
+}
+
+.commit-identity-error {
+  color: var(--vscode-errorForeground, #f48771);
+  font-size: 12px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
 /**
  * Inspector panel styles — slide-out panel, diff stats, action buttons.
  * Glassmorphic design consistent with the toolbar.
@@ -8,7 +89,10 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 340px;
+  width: min(100%, clamp(340px, 36vw, 460px));
+  box-sizing: border-box;
+  container-type: inline-size;
+  container-name: commit-inspector;
   height: 100%;
   z-index: 100;
   display: flex;
@@ -29,6 +113,7 @@
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-muted);
   min-height: 48px;
+  flex-shrink: 0;
 }
 
 .inspector-title {
@@ -72,6 +157,8 @@
 /* ── Body ─────────────────────────────────────────────────────── */
 .inspector-body {
   flex: 1;
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
@@ -532,6 +619,7 @@
 /* ── Source Control Commit Panel (VS Code Style) ─────────────── */
 .commit-panel-card {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: var(--space-3);
   background: rgba(255, 255, 255, 0.02);
@@ -545,12 +633,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .commit-textarea {
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  padding-right: 90px; /* Space for Generate 🪄 button */
+  min-width: 0;
+  min-height: 84px;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-accent);
   border-radius: var(--radius-md);
@@ -570,9 +660,9 @@
 }
 
 .generate-ai-btn {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+  align-self: flex-end;
+  max-width: 100%;
+  white-space: normal;
   background: #0969da;
   color: #ffffff;
   border: none;
@@ -632,7 +722,10 @@
 }
 
 .backdate-input {
-  flex: 1;
+  flex: 1 1 180px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   min-width: 0;
   padding: 3px 6px;
   background: var(--bg-tertiary);
@@ -657,6 +750,8 @@
 
 .backdate-command-preview {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -672,9 +767,9 @@
 }
 
 .backdate-command-preview code {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
 }
 
@@ -686,6 +781,10 @@
 
 .primary-commit-btn {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 8px var(--space-4);
   background: #0969da;
   color: #ffffff;
@@ -715,6 +814,10 @@
 
 .secondary-commit-btn {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 6px var(--space-4);
   background: var(--bg-hover);
   color: var(--text-secondary);
@@ -930,10 +1033,34 @@
 
 /* ── Graph container adjustment when inspector is open ─────────── */
 .graph-with-inspector .graph-container {
-  width: calc(100% - 340px);
+  width: calc(100% - clamp(340px, 36vw, 460px));
 }
 
 /* ── Responsive ───────────────────────────────────────────────── */
+@container commit-inspector (max-width: 360px) {
+  .commit-identity-row {
+    align-items: stretch;
+  }
+
+  .commit-identity-row select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .commit-identity-row button {
+    flex: 1 1 auto;
+  }
+
+  .commit-identity-row strong {
+    flex: 1 1 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .commit-panel-card {
+    padding: var(--space-2);
+  }
+}
+
 @media (max-width: 600px) {
   .node-inspector {
     width: 100%;

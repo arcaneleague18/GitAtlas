@@ -19,6 +19,8 @@ import { DiffStatBar } from './DiffStatBar';
 import { ActionButton } from './ActionButton';
 import { ActionPreviewPanel } from './ActionPreviewPanel';
 import { InteractiveRebaseModal } from './InteractiveRebaseModal';
+import { CommitIdentityPicker } from './CommitIdentityPicker';
+import type { GitIdentityProfile } from '../types';
 import type { EdgeKind, ValidAction, GitHubPullRequest, CommitNodeData, PushStatusResult, RebaseCommitItem } from '../types';
 import GlobeIcon from '../../../resources/icons/globe.svg';
 import EditIcon from '../../../resources/icons/edit.svg';
@@ -68,6 +70,9 @@ export function NodeInspector() {
   // Commit message & AI generation state for working directory
   const [commitInputMessage, setCommitInputMessage] = useState('');
   const [isGeneratingMessage, setIsGeneratingMessage] = useState(false);
+  const [commitIdentity, setCommitIdentity] = useState<GitIdentityProfile | undefined>();
+  const [isCommitting, setIsCommitting] = useState(false);
+  const [commitError, setCommitError] = useState('');
 
   // Backdate commit state
   const [backdateEnabled, setBackdateEnabled] = useState(false);
@@ -88,6 +93,14 @@ export function NodeInspector() {
       if (msg?.type === 'commit-message-generated') {
         setCommitInputMessage(msg.message);
         setIsGeneratingMessage(false);
+      } else if (msg?.type === 'commit-result') {
+        setIsCommitting(false);
+        setCommitError(msg.error || '');
+        if (msg.success) {
+          setCommitInputMessage('');
+          setBackdateEnabled(false);
+          setBackdateValue('');
+        }
       } else if (msg?.type === 'mergeability-result') {
         setMergeability({
           canMerge: msg.canMerge,
@@ -195,8 +208,9 @@ export function NodeInspector() {
             : `Commit changes to ${currentBranch ?? 'HEAD'}`,
           enabled: true,
           isDangerous: false,
-          args,
+          args: { ...args, profileId: commitIdentity?.id },
         };
+        if (commitIdentity) commitAction.description += ` as ${commitIdentity.name} <${commitIdentity.email}>`;
         setPendingAction(commitAction);
         setPushStatus(null);
         setIsCheckingPush(true);
@@ -293,21 +307,22 @@ export function NodeInspector() {
         }
       }
     },
-    [validActions, selectedNodeDetails, currentBranch]
+    [validActions, selectedNodeDetails, currentBranch, commitIdentity]
   );
 
   // Execute the pending action
   const handleProceed = useCallback((extraArgs?: Record<string, any>) => {
     if (pendingAction && selectedNodeDetails) {
       if (pendingAction.kind === 'commit') {
+        if (isCommitting) return;
+        setIsCommitting(true);
+        setCommitError('');
         postMessage({
           type: 'commit-staged',
           message: pendingAction.args?.message,
           date: pendingAction.args?.date,
+          profileId: pendingAction.args?.profileId,
         });
-        setCommitInputMessage('');
-        setBackdateEnabled(false);
-        setBackdateValue('');
       } else {
         postMessage({
           type: 'action-requested',
@@ -320,7 +335,7 @@ export function NodeInspector() {
       setMergeability(null);
       setPushStatus(null);
     }
-  }, [pendingAction, selectedNodeDetails]);
+  }, [pendingAction, selectedNodeDetails, isCommitting]);
 
   const handleCancel = useCallback(() => {
     setPendingAction(null);
@@ -921,6 +936,9 @@ export function NodeInspector() {
                         Commit Changes
                       </div>
 
+                      <CommitIdentityPicker onChange={setCommitIdentity} disabled={isCommitting} />
+                      {commitError && <div className="commit-identity-error" role="alert">{commitError}</div>}
+
                       {/* Message Input Box + AI Generate Button */}
                       <div className="commit-input-wrapper">
                         <textarea
@@ -931,7 +949,7 @@ export function NodeInspector() {
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                               e.preventDefault();
-                              if (commitInputMessage.trim() && stagedCount > 0) {
+                              if (!isCommitting && commitInputMessage.trim() && stagedCount > 0) {
                                 handleAction('commit', {
                                   message: commitInputMessage.trim(),
                                   date: backdateEnabled && backdateValue ? backdateValue : undefined,
@@ -1020,7 +1038,7 @@ export function NodeInspector() {
                       {/* Primary Commit Button */}
                       <button
                         className="primary-commit-btn"
-                        disabled={!commitInputMessage.trim() || stagedCount === 0}
+                        disabled={isCommitting || !commitInputMessage.trim() || stagedCount === 0}
                         title={stagedCount === 0 ? 'Stage files before committing' : !commitInputMessage.trim() ? 'Enter a commit message' : `Commit ${stagedCount} staged file${stagedCount !== 1 ? 's' : ''}`}
                         onClick={() => {
                           if (commitInputMessage.trim() && stagedCount > 0) {
@@ -1032,13 +1050,13 @@ export function NodeInspector() {
                           }
                         }}
                       >
-                        ✓ Commit to {currentBranch ?? 'HEAD'} ({stagedCount} staged)
+                        {isCommitting ? 'Committing…' : `✓ Commit to ${currentBranch ?? 'HEAD'} (${stagedCount} staged)`}
                       </button>
 
                       {/* Amend Commit Button */}
                       <button
                         className="secondary-commit-btn"
-                        disabled={stagedCount === 0 || commitCount === 0}
+                        disabled={isCommitting || stagedCount === 0 || commitCount === 0}
                         title={commitCount === 0 ? 'No previous commit to amend' : stagedCount === 0 ? 'Stage files before amending' : `Amend previous commit with ${stagedCount} staged file${stagedCount !== 1 ? 's' : ''}`}
                         onClick={() => {
                           postMessage({ type: 'amend-commit' });

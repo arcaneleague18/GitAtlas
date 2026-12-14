@@ -1678,11 +1678,40 @@ export class GitService {
     return stdout;
   }
 
-  async createCommit(message: string, date?: string): Promise<void> {
+  async getGitIdentity(): Promise<import('../utils/git-identity.js').GitIdentity> {
+    const read = async (key: string) => {
+      try {
+        return (await this.exec(['config', '--get', key])).trim();
+      } catch (error) {
+        if ((error as { code?: number }).code === 1) return '';
+        throw error;
+      }
+    };
+    const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+    return { name, email };
+  }
+
+  async setGitIdentity(identity: import('../utils/git-identity.js').GitIdentity, scope: 'local' | 'global'): Promise<void> {
+    const { validateGitIdentity } = await import('../utils/git-identity.js');
+    const valid = validateGitIdentity(identity);
+    if (scope !== 'local' && scope !== 'global') throw new Error('Invalid Git config scope.');
+    await this.exec(['config', `--${scope}`, '--replace-all', 'user.name', valid.name]);
+    await this.exec(['config', `--${scope}`, '--replace-all', 'user.email', valid.email]);
+  }
+
+  async createCommit(message: string, date?: string, identity?: import('../utils/git-identity.js').GitIdentity): Promise<void> {
     const status = await this.getStatus();
     if (status.staged.length === 0) throw new Error('No staged files. Stage the intended files before committing.');
     if (status.conflicted.length > 0) throw new Error('Resolve conflicts before committing.');
     const extraEnv: Record<string, string> = {};
+    if (identity) {
+      const { validateGitIdentity } = await import('../utils/git-identity.js');
+      const valid = validateGitIdentity(identity);
+      extraEnv.GIT_AUTHOR_NAME = valid.name;
+      extraEnv.GIT_AUTHOR_EMAIL = valid.email;
+      extraEnv.GIT_COMMITTER_NAME = valid.name;
+      extraEnv.GIT_COMMITTER_EMAIL = valid.email;
+    }
     if (date) {
       extraEnv.GIT_AUTHOR_DATE = date;
       extraEnv.GIT_COMMITTER_DATE = date;

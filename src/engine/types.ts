@@ -370,6 +370,9 @@ export interface PushStatusResult {
 }
 
 export type ExtensionToWebviewMessage =
+  | { type: 'identities-update'; profiles: import('../utils/git-identity.js').GitIdentityProfile[]; configured: import('../utils/git-identity.js').GitIdentity; selectedProfileId: string }
+  | { type: 'identity-result'; success: boolean; error?: string; message?: string }
+  | { type: 'commit-result'; success: boolean; error?: string }
   | { type: 'graph-update'; graph: SerializedGraph }
   | { type: 'theme-change'; theme: 'dark' | 'light' | 'high-contrast' }
   | { type: 'node-focus'; nodeId: string }
@@ -420,7 +423,12 @@ export type WebviewToExtensionMessage =
   | { type: 'discard-all' }
   | { type: 'discard-file'; path: string }
   | { type: 'generate-commit-message' }
-  | { type: 'commit-staged'; message: string; date?: string }
+  | { type: 'request-identities' }
+  | { type: 'save-identity'; profile: import('../utils/git-identity.js').GitIdentityProfile }
+  | { type: 'delete-identity'; profileId: string }
+  | { type: 'select-identity'; profileId: string }
+  | { type: 'set-git-identity'; identity: import('../utils/git-identity.js').GitIdentity; scope: 'local' | 'global' }
+  | { type: 'commit-staged'; message: string; date?: string; profileId?: string }
   | { type: 'amend-commit' }
   | { type: 'search-file-in-history'; filePath: string }
   | { type: 'purge-file-from-history'; filePath: string }

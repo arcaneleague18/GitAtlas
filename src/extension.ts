@@ -140,7 +140,8 @@ export async function activate(
     context.extensionUri,
     stateEngine,
     gitService,
-    actionExecutor
+    actionExecutor,
+    context.workspaceState
   );
   context.subscriptions.push(graphPanel);
 

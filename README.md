@@ -1,3 +1,21 @@
+# Git commit identities
+
+In the working-directory inspector's **Commit Changes** window, use **Commit as**
+to select Git configuration or a saved identity. **Manage** lets you add, edit,
+and delete named profiles containing a Git user name and email. Profiles are
+stored in the user setting `gitAtlas.identityProfiles`; the selected profile is
+remembered for each repository.
+
+A selected profile sets both author and committer for a new commit without
+modifying Git configuration. The confirmation preview shows the selected user.
+Backdated commits also retain the selected identity. Amend continues to preserve
+the original author.
+
+To change `user.name` and `user.email` in Git configuration, enter the desired
+values under **Manage**, select **This repository** or **Global (all repositories)**,
+then choose **Apply to Git config** and confirm. Repository configuration overrides
+global configuration. These settings do not switch GitHub sign-in or push credentials.
+
 <div align="center">
   <p align="center">
    <img src="https://github.com/user-attachments/assets/19df2c08-4ccc-4c5d-8c1d-d59122bacd9d" width="20%" />

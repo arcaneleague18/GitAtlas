@@ -13,10 +13,13 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
 import { RepositoryStateEngine } from '../engine/state-engine.js';
 import { getValidActions } from '../engine/action-engine.js';
 import { commitStagedWithGuard } from '../engine/commit-guard.js';
 import { DisposableBase } from '../utils/disposable.js';
+import { withActionProgress } from '../utils/action-progress.js';
+import { validateGitIdentity, validateIdentityProfile, type GitIdentityProfile } from '../utils/git-identity.js';
 import type { GitService } from '../services/git.service.js';
 import type { ActionExecutor } from '../engine/action-executor.js';
 import type {
@@ -36,6 +39,7 @@ export class GraphPanelProvider extends DisposableBase {
     private readonly stateEngine: RepositoryStateEngine,
     private readonly gitService: GitService,
     private readonly actionExecutor: ActionExecutor,
+    private readonly identityState: vscode.Memento,
   ) {
     super();
 
@@ -66,6 +70,9 @@ export class GraphPanelProvider extends DisposableBase {
         if (e.affectsConfiguration('gitAtlas.graph')) {
           this.sendGraphSettings();
         }
+        if (e.affectsConfiguration('gitAtlas.identityProfiles')) {
+          void this.sendIdentities().catch(error => vscode.window.showErrorMessage(`Git Atlas: ${error.message}`));
+        }
       })
     );
   }
@@ -80,6 +87,34 @@ export class GraphPanelProvider extends DisposableBase {
     this.postMessage({
       type: 'settings-update',
       settings: { nodeSpacing, rankSpacing },
+    });
+  }
+
+  private getIdentityProfiles(): GitIdentityProfile[] {
+    const profiles = vscode.workspace.getConfiguration('gitAtlas').get<GitIdentityProfile[]>('identityProfiles', []);
+    if (!Array.isArray(profiles)) throw new Error('Git identity profiles must be an array.');
+    return profiles.map(validateIdentityProfile);
+  }
+
+  private async identitySelectionKey(): Promise<string> {
+    let root: string;
+    try {
+      root = await this.gitService.getRepositoryRoot();
+    } catch {
+      root = vscode.workspace.workspaceFolders?.[0]?.uri.toString() || 'default';
+    }
+    return `gitIdentity:${root}`;
+  }
+
+  private async sendIdentities(): Promise<void> {
+    const profiles = this.getIdentityProfiles();
+    const selected = this.identityState.get<string>(await this.identitySelectionKey(), '');
+    // Profile storage is independent of Git configuration (including an uninitialized repository).
+    const configured = await this.gitService.getGitIdentity().catch(() => ({ name: '', email: '' }));
+    this.postMessage({
+      type: 'identities-update', profiles,
+      configured,
+      selectedProfileId: profiles.some(profile => profile.id === selected) ? selected : '',
     });
   }
 
@@ -203,7 +238,50 @@ export class GraphPanelProvider extends DisposableBase {
         } satisfies ExtensionToWebviewMessage);
         // Send graph layout settings
         this.sendGraphSettings();
+        await this.sendIdentities().catch(error => {
+          this.postMessage({ type: 'identity-result', success: false, error: error.message });
+        });
         break;
+
+      case 'request-identities':
+      case 'save-identity':
+      case 'delete-identity':
+      case 'select-identity':
+      case 'set-git-identity': {
+        try {
+          const profiles = this.getIdentityProfiles();
+          const key = await this.identitySelectionKey();
+          if (message.type === 'save-identity') {
+            const profile = validateIdentityProfile({ ...message.profile, id: message.profile?.id || randomUUID() });
+            const updated = [...profiles.filter(item => item.id !== profile.id), profile];
+            await vscode.workspace.getConfiguration('gitAtlas').update('identityProfiles', updated, vscode.ConfigurationTarget.Global);
+            await this.identityState.update(key, profile.id);
+          } else if (message.type === 'delete-identity') {
+            if (!profiles.some(profile => profile.id === message.profileId)) throw new Error('Identity profile no longer exists.');
+            const choice = await vscode.window.showWarningMessage('Delete this saved Git identity?', { modal: true }, 'Delete');
+            if (choice !== 'Delete') break;
+            await vscode.workspace.getConfiguration('gitAtlas').update('identityProfiles', profiles.filter(profile => profile.id !== message.profileId), vscode.ConfigurationTarget.Global);
+            if (this.identityState.get(key) === message.profileId) await this.identityState.update(key, '');
+          } else if (message.type === 'select-identity') {
+            if (message.profileId !== '' && !profiles.some(profile => profile.id === message.profileId)) throw new Error('Identity profile no longer exists.');
+            await this.identityState.update(key, message.profileId);
+          } else if (message.type === 'set-git-identity') {
+            const identity = validateGitIdentity(message.identity);
+            if (message.scope !== 'local' && message.scope !== 'global') throw new Error('Invalid Git config scope.');
+            const choice = await vscode.window.showWarningMessage(
+              `Set ${message.scope === 'global' ? 'global' : 'repository'} Git identity to ${identity.name} <${identity.email}>?`,
+              { modal: true, detail: message.scope === 'global' ? 'Affects all repositories unless overridden by repository config.' : 'Affects this repository only.' }, 'Apply');
+            if (choice !== 'Apply') break;
+            await this.gitService.setGitIdentity(identity, message.scope);
+          }
+          await this.sendIdentities();
+          this.postMessage({ type: 'identity-result', success: true,
+            message: message.type === 'save-identity' ? 'Profile saved.' : undefined });
+        } catch (error) {
+          this.postMessage({ type: 'identity-result', success: false, error: error instanceof Error ? error.message : String(error) });
+        }
+        break;
+      }
 
       case 'node-selected':
         // Fire a command that other parts of the extension can listen to
@@ -466,12 +544,27 @@ export class GraphPanelProvider extends DisposableBase {
       }
 
       case 'commit-staged': {
-        const committed = await commitStagedWithGuard(this.gitService, message.message, message.date);
+        let committed: boolean;
+        try {
+          if (typeof message.message !== 'string' || !message.message.trim()) throw new Error('Enter a commit message.');
+          const identity = message.profileId ? this.getIdentityProfiles().find(profile => profile.id === message.profileId) : undefined;
+          if (message.profileId && !identity) throw new Error('Selected identity no longer exists. Select a different identity.');
+          committed = await withActionProgress('Committing staged changes…', async report => {
+            const result = await commitStagedWithGuard(this.gitService, message.message, message.date, undefined, identity);
+            report('Refreshing repository graph…');
+            await this.stateEngine.buildGraph();
+            return result;
+          });
+          this.postMessage({ type: 'commit-result', success: committed });
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          this.postMessage({ type: 'commit-result', success: false, error: text });
+          void vscode.window.showErrorMessage(`Git Atlas: ${text}`);
+          break;
+        }
         if (!committed) {
-          await this.stateEngine.buildGraph();
           return;
         }
-        await this.stateEngine.buildGraph();
         vscode.window.showInformationMessage('Git Atlas: Changes committed successfully.');
         break;
       }
@@ -488,11 +581,14 @@ export class GraphPanelProvider extends DisposableBase {
         }
 
         try {
-          await this.gitService.amendCommit();
-          await this.stateEngine.buildGraph();
-          if (this.stateEngine.graph?.nodes.has('working-directory')) {
-            await this.handleNodeSelected('working-directory');
-          }
+          await withActionProgress('Amending previous commit…', async report => {
+            await this.gitService.amendCommit();
+            report('Refreshing repository graph…');
+            await this.stateEngine.buildGraph();
+            if (this.stateEngine.graph?.nodes.has('working-directory')) {
+              await this.handleNodeSelected('working-directory');
+            }
+          });
 
           if (wasPushed && graph.currentBranch) {
             const forcePush = 'Force Push (--force-with-lease)';
@@ -504,8 +600,11 @@ export class GraphPanelProvider extends DisposableBase {
             );
             if (choice === forcePush) {
               try {
-                await this.gitService.forcePushWithLease(graph.currentBranch);
-                await this.stateEngine.buildGraph();
+                await withActionProgress(`Force-pushing "${graph.currentBranch}" with lease…`, async report => {
+                  await this.gitService.forcePushWithLease(graph.currentBranch!);
+                  report('Refreshing repository graph…');
+                  await this.stateEngine.buildGraph();
+                });
                 vscode.window.showInformationMessage(
                   `Git Atlas: Force-pushed "${graph.currentBranch}" to remote with --force-with-lease.`
                 );
@@ -540,9 +639,14 @@ export class GraphPanelProvider extends DisposableBase {
         if (purgeChoice === 'Purge from History') {
           this.postMessage({ type: 'file-purge-started', filePath: message.filePath });
           try {
-            const result = await this.gitService.purgeFileFromHistory(message.filePath, true);
+            const result = await withActionProgress(`Purging "${message.filePath}" from history…`, async report => {
+              report('Rewriting history and pushing rewritten branches…');
+              const result = await this.gitService.purgeFileFromHistory(message.filePath, true);
+              report('Refreshing repository graph…');
+              await this.stateEngine.buildGraph();
+              return result;
+            });
             this.postMessage({ type: 'file-purge-result', filePath: message.filePath, success: true, message: result });
-            await this.stateEngine.buildGraph();
             vscode.window.showInformationMessage(`Git Atlas: "${message.filePath}" has been purged from all history.`);
           } catch (err: any) {
             const errMsg = err.message || 'Unknown error during purge';
@@ -1041,8 +1145,11 @@ export class GraphPanelProvider extends DisposableBase {
 
     try {
       this.postMessage({ type: 'loading', loading: true });
-      await this.gitService.rewordCommitMessage(hash, newMessage, isHead);
-      await this.stateEngine.buildGraph();
+      await withActionProgress('Updating commit message…', async report => {
+        await this.gitService.rewordCommitMessage(hash, newMessage, isHead);
+        report('Refreshing repository graph…');
+        await this.stateEngine.buildGraph();
+      });
 
       this.postMessage({
         type: 'reword-result',
@@ -1061,8 +1168,11 @@ export class GraphPanelProvider extends DisposableBase {
         );
         if (choice === forcePush) {
           try {
-            await this.gitService.forcePushWithLease(graph.currentBranch);
-            await this.stateEngine.buildGraph();
+            await withActionProgress(`Force-pushing "${graph.currentBranch}" with lease…`, async report => {
+              await this.gitService.forcePushWithLease(graph.currentBranch!);
+              report('Refreshing repository graph…');
+              await this.stateEngine.buildGraph();
+            });
             vscode.window.showInformationMessage(
               `Git Atlas: Force-pushed "${graph.currentBranch}" to remote with --force-with-lease.`
             );

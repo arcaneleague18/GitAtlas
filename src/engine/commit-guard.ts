@@ -3,7 +3,7 @@ import type { GitService } from '../services/git.service.js';
 import { checkCancelled, cancellable } from '../ai/types.js';
 
 /** One commit policy for both the graph and agent; never stages implicitly. */
-export async function commitStagedWithGuard(git: GitService, message: string, date?: string, signal?: AbortSignal): Promise<boolean> {
+export async function commitStagedWithGuard(git: GitService, message: string, date?: string, signal?: AbortSignal, identity?: import('../utils/git-identity.js').GitIdentity): Promise<boolean> {
   if (signal) checkCancelled(signal);
   const status = await git.getStatus();
   if (status.conflicted.length) throw new Error('Resolve and stage all conflicts before committing.');
@@ -32,6 +32,6 @@ export async function commitStagedWithGuard(git: GitService, message: string, da
     throw new Error('The staged changes changed during approval. Review them again before committing.');
   }
   if (signal) checkCancelled(signal);
-  await git.createCommit(message, date);
+  await git.createCommit(message, date, identity);
   return true;
 }

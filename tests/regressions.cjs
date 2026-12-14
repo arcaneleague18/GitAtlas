@@ -21,6 +21,77 @@ async function load(entry) {
   return mod.exports;
 }
 
+test('saved commit identity overrides author and committer without modifying config and preserves backdating', async () => {
+  const { GitService } = await load('src/services/git.service.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-atlas-identity-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
+  try {
+    git('init');
+    git('config', 'user.name', 'Configured User');
+    git('config', 'user.email', 'configured@example.com');
+    fs.writeFileSync(path.join(root, 'file.txt'), 'first');
+    git('add', '.');
+    const service = new GitService(root, { appendLine() {} });
+    const identity = { name: 'Renée Work', email: 'work@example.com' };
+    await service.createCommit('profile commit', '2024-01-02T03:04:05+00:00', identity);
+    assert.equal(git('log', '-1', '--format=%an|%ae|%cn|%ce').trim(),
+      'Renée Work|work@example.com|Renée Work|work@example.com');
+    const timestamp = Date.parse('2024-01-02T03:04:05+00:00') / 1000;
+    assert.equal(git('log', '-1', '--format=%at|%ct').trim(), `${timestamp}|${timestamp}`);
+    assert.deepEqual(await service.getGitIdentity(), { name: 'Configured User', email: 'configured@example.com' });
+    fs.writeFileSync(path.join(root, 'file.txt'), 'second');
+    git('add', '.');
+    await service.createCommit('default commit');
+    assert.equal(git('log', '-1', '--format=%an|%ae|%cn|%ce').trim(),
+      'Configured User|configured@example.com|Configured User|configured@example.com');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Git config identity supports local/global scopes, missing config and profile-only commits', async () => {
+  const { GitService } = await load('src/services/git.service.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-atlas-config-'));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(root, 'global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args) => execFileSync('git', args, { cwd: root, env, windowsHide: true, encoding: 'utf8' });
+  try {
+    git('init');
+    const service = new GitService(root, { appendLine() {} });
+    const exec = service.exec.bind(service);
+    service.exec = (args, cwd, extraEnv, timeout) => exec(args, cwd, {
+      GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: '1', ...extraEnv,
+    }, timeout);
+    assert.deepEqual(await service.getGitIdentity(), { name: '', email: '' });
+    fs.writeFileSync(path.join(root, 'file.txt'), 'profile only');
+    git('add', '.');
+    await service.createCommit('no configured identity', undefined, { name: 'Profile Only', email: 'only@example.com' });
+    assert.equal(git('log', '-1', '--format=%an|%ae|%cn|%ce').trim(), 'Profile Only|only@example.com|Profile Only|only@example.com');
+    assert.deepEqual(await service.getGitIdentity(), { name: '', email: '' });
+    await service.setGitIdentity({ name: 'Global User', email: 'global@example.com' }, 'global');
+    assert.deepEqual(await service.getGitIdentity(), { name: 'Global User', email: 'global@example.com' });
+    await service.setGitIdentity({ name: 'Local User', email: 'local@example.com' }, 'local');
+    assert.deepEqual(await service.getGitIdentity(), { name: 'Local User', email: 'local@example.com' });
+    assert.equal(git('config', '--global', '--get', 'user.email').trim(), 'global@example.com');
+    await assert.rejects(service.setGitIdentity({ name: 'Bad\nName', email: 'bad@example.com' }, 'local'));
+    await assert.rejects(service.setGitIdentity({ name: 'User', email: 'bad@example.com' }, 'invalid'));
+    assert.deepEqual(await service.getGitIdentity(), { name: 'Local User', email: 'local@example.com' });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('identity profiles validate runtime messages and preserve Unicode', async () => {
+  const { validateGitIdentity, validateIdentityProfile } = await load('src/utils/git-identity.ts');
+  assert.deepEqual(validateIdentityProfile({ id: 'work-1', label: ' Work ', name: ' Renée ', email: ' work@example.com ' }),
+    { id: 'work-1', label: 'Work', name: 'Renée', email: 'work@example.com' });
+  for (const identity of [null, {}, { name: '', email: 'a@b' }, { name: 'Bad\nName', email: 'a@b' },
+    { name: 'User', email: 'bad email' }, { name: 'User <other>', email: 'a@b' }, { name: 'User', email: 'a\0@b' }]) {
+    assert.throws(() => validateGitIdentity(identity));
+  }
+  assert.throws(() => validateIdentityProfile({ id: '../bad', label: 'Work', name: 'User', email: 'a@b' }));
+  assert.throws(() => validateIdentityProfile({ id: 'work', label: '', name: 'User', email: 'a@b' }));
+});
+
 test('real Git status preserves spaces, Unicode, rename destinations and untracked files', async () => {
   const { GitService } = await load('src/services/git.service.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-atlas-test-'));

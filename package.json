@@ -108,6 +108,23 @@
     "configuration": {
       "title": "Git Atlas",
       "properties": {
+        "gitAtlas.identityProfiles": {
+          "type": "array",
+          "scope": "application",
+          "default": [],
+          "description": "Saved Git commit identities. Selecting a profile changes the author and committer for that commit only, not GitHub authentication.",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "name", "email"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$" },
+              "label": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1 },
+              "email": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "gitAtlas.ai.provider": {
           "type": "string",
           "order": 1,
