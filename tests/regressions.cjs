@@ -188,6 +188,24 @@ test('squash combines changes into one single-parent commit and protects staged 
     await assert.rejects(service.merge('topic', 'squash'), /No changes/);
   }));
 
+test('lost commit cleanup uses Git selectors when reflog show skips a record', () =>
+  withGitRepo(async (service, git) => {
+    const base = git('rev-parse', 'HEAD');
+    git('commit', '--allow-empty', '-m', 'lost');
+    const lost = git('rev-parse', 'HEAD');
+    git('reset', '--keep', base);
+    git('commit', '--allow-empty', '-m', 'current');
+    const current = git('rev-parse', 'HEAD');
+    const exec = service.exec.bind(service);
+    service.exec = async (args, ...rest) => {
+      const result = await exec(args, ...rest);
+      if (args[0] !== 'reflog' || args[1] !== 'show') return result;
+      return result.split('\n').filter((_, index) => index !== 1).join('\n');
+    };
+    await service.deleteLostCommits([lost]);
+    assert.equal(git('reflog', '--format=%H'), [current, base, base].join('\n'));
+  }));
+
 test('lost commit cleanup deletes only requested HEAD entries and checks recovery before deletion', () =>
   withGitRepo(async (service, git) => {
     const base = git('rev-parse', 'HEAD');
@@ -210,6 +228,79 @@ test('lost commit cleanup deletes only requested HEAD entries and checks recover
     assert.equal(git('reflog', 'show', '--format=%H', 'main'), branchLog);
     assert.equal(git('reflog', '--format=%H'), [base, ids[0], base].join('\n'));
     assert.equal(git('rev-parse', 'HEAD'), base);
+  }));
+
+test('undo and redo preserve partial staging and reject later edits or changed refs', () =>
+  withGitRepo(async (service, git, root) => {
+    const { ActionHistory } = await load('src/engine/action-history.ts');
+    const history = new ActionHistory(service);
+    const file = path.join(root, 'file');
+    fs.writeFileSync(file, 'first');
+    await history.run('stage-file', () => service.stageFile('file'));
+    await history.restore('undo');
+    assert.equal(git('ls-files'), '');
+    await history.restore('redo');
+    fs.writeFileSync(file, 'second');
+    await history.run('commit', () => git('commit', '-m', 'first'));
+    const tip = git('rev-parse', 'HEAD');
+    await history.restore('undo');
+    assert.equal(git('show', ':file'), 'first');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'second');
+    await history.restore('redo');
+    assert.equal(git('rev-parse', 'HEAD'), tip);
+    fs.writeFileSync(file, 'third');
+    await assert.rejects(history.restore('undo'), /changed/);
+    assert.equal(git('rev-parse', 'HEAD'), tip);
+    await history.run('stage-all', () => service.stageAll());
+    git('branch', 'external');
+    await assert.rejects(history.restore('undo'), /changed/);
+    assert.equal(git('show', ':file'), 'third');
+  }));
+
+test('restore rejects stale clicks and in-progress operations before moving HEAD', () =>
+  withGitRepo(async (service, git, root) => {
+    const { ActionHistory } = await load('src/engine/action-history.ts');
+    const history = new ActionHistory(service);
+    await history.run('commit', () => git('commit', '--allow-empty', '-m', 'one'));
+    const stale = history.available.revision;
+    await history.run('commit', () => git('commit', '--allow-empty', '-m', 'two'));
+    await assert.rejects(history.restore('undo', stale), /no longer available/);
+    const head = git('rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(root, '.git', 'MERGE_HEAD'), head + '\n');
+    await assert.rejects(history.restore('undo'), /current Git operation/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.equal(history.available, undefined);
+  }));
+
+test('branch, switch and squash merge round trip without replaying commands', () =>
+  withGitRepo(async (service, git, root) => {
+    const { ActionHistory } = await load('src/engine/action-history.ts');
+    const history = new ActionHistory(service);
+    await history.run('branch', () => service.createBranch('topic'));
+    await history.restore('undo');
+    assert.equal(git('branch', '--list', 'topic'), '');
+    await history.restore('redo');
+    await history.run('switch', () => service.switchRef('topic'));
+    await history.restore('undo');
+    assert.equal(git('branch', '--show-current'), 'main');
+    await history.restore('redo');
+    const file = path.join(root, 'feature');
+    fs.writeFileSync(file, 'topic');
+    git('add', '.');
+    git('commit', '-m', 'feature');
+    git('switch', 'main');
+    await history.run('squash merge', () => service.merge('topic', 'squash', 'combined'));
+    const tip = git('rev-parse', 'HEAD');
+    await history.restore('undo');
+    assert.equal(fs.existsSync(file), false);
+    await history.restore('redo');
+    assert.equal(git('rev-parse', 'HEAD'), tip);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'topic');
+    await history.restore('undo');
+    await history.run('delete-branch', () => service.deleteBranch('topic', true));
+    assert.equal(history.available.direction, 'undo');
+    await history.restore('undo');
+    assert.equal(git('show', 'topic:feature'), 'topic');
   }));
 
 test('stage and discard affect only the literal file even for option and glob names', () =>

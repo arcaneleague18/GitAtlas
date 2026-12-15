@@ -28,6 +28,7 @@ export interface GraphStoreState {
   repositoryState: RepositoryState;
   rebaseProgress?: RebaseProgress;
   theme: 'dark' | 'light' | 'high-contrast';
+  history?: SerializedGraph['history'];
   isLoading: boolean;
   commitCount: number;
   hasAgentSessions: boolean;
@@ -134,6 +135,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
         currentBranch: graph.currentBranch,
         repositoryState: graph.state,
         rebaseProgress: graph.rebaseProgress,
+        history: graph.history,
         isLoading: false,
         commitCount: graph.totalCommitCount,
         hasAgentSessions: graph.hasAgentSessions,

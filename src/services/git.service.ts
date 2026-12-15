@@ -121,6 +121,36 @@ export class GitService {
     }
   }
 
+  async historySnapshot() {
+    const [dir, head, branch, refs, status, config, worktrees] = await Promise.all([
+      this.exec(['rev-parse', '--absolute-git-dir']),
+      this.exec(['rev-parse', '--verify', 'HEAD']),
+      this.exec(['branch', '--show-current']),
+      this.exec(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags', 'refs/stash']),
+      this.exec(['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=none']),
+      this.exec(['config', '--local', '--name-only', '--list']),
+      this.exec(['worktree', 'list', '--porcelain', '-z']),
+    ]);
+    const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply',
+      'sequencer', 'BISECT_START', 'index.lock'];
+    if (markers.some(name => fs.existsSync(path.join(dir.trim(), name)))) {
+      throw new Error('Finish the current Git operation before using undo or redo.');
+    }
+    const tree = (await this.exec(['write-tree'])).trim();
+    const modified = status ? await this.exec(['ls-files', '-z', '--modified', '--others', '--exclude-standard']) : '';
+    const files = await Promise.all(modified.split('\0').filter(Boolean).map(async file => {
+      const stat = await fs.promises.lstat(path.join(this.workspaceRoot, file)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      return [file, stat?.size, stat?.mtimeMs, stat?.ctimeMs];
+    }));
+    return {
+      head: head.trim(), ref: branch.trim() ? 'refs/heads/' + branch.trim() : '', tree, status, files, worktrees,
+      refs: Object.fromEntries(refs.trim().split(/\r?\n/).filter(Boolean).map(line => line.split(' '))) as Record<string, string>,
+      configured: [...config.matchAll(/^branch\.(.+)\.[^.]+$/gm)].map(match => 'refs/heads/' + match[1]),
+    };
+  }
+
   async isGitRepository(): Promise<boolean> {
     try {
       await this.exec(['rev-parse', '--is-inside-work-tree']);

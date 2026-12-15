@@ -63,7 +63,10 @@ export class GraphPanelProvider extends DisposableBase {
 
   private sendGraph(): void {
     const graph = this.stateEngine.graph;
-    if (graph) this.postMessage({ type: 'graph-update', graph: this.stateEngine.serializeGraph(graph) });
+    if (graph) this.postMessage({
+      type: 'graph-update',
+      graph: { ...this.stateEngine.serializeGraph(graph), history: this.actionExecutor.history.available },
+    });
   }
 
   private sendGraphSettings(): void {
@@ -209,6 +212,15 @@ export class GraphPanelProvider extends DisposableBase {
         await this.handleNodeSelected(message.nodeId);
         break;
 
+      case 'restore-action':
+        try {
+          if (!Number.isSafeInteger(message.revision)) throw new Error('Invalid history revision.');
+          await this.actionExecutor.history.restore(message.direction, message.revision);
+        } finally {
+          await this.stateEngine.buildGraph();
+        }
+        break;
+
       case 'refresh':
         await this.refresh();
         break;
@@ -218,7 +230,7 @@ export class GraphPanelProvider extends DisposableBase {
           : message.branch ? (message.remote || 'origin') + '/' + message.branch : 'from remote';
         await this.withLoading(async () => {
           await withActionProgress('Pulling ' + target + '…', async () => {
-            await this.gitService.pullWithOptions(message);
+            await this.actionExecutor.history.run('pull', () => this.gitService.pullWithOptions(message));
             await this.stateEngine.buildGraph();
           });
           void vscode.window.showInformationMessage('Git Atlas: Successfully pulled ' + target + '.');
@@ -273,7 +285,7 @@ export class GraphPanelProvider extends DisposableBase {
             { modal: true, detail: 'This removes matching HEAD reflog entries and can make recovery impossible. Other reflogs and Git objects are left intact.' },
             'Delete'
           );
-          if (choice === 'Delete') await this.gitService.deleteLostCommits(hashes);
+          if (choice === 'Delete') await this.actionExecutor.history.run('cleanup', () => this.gitService.deleteLostCommits(hashes));
         } catch (error) {
           void vscode.window.showErrorMessage('Lost commit cleanup failed: ' + String(error));
         } finally {
@@ -314,7 +326,7 @@ export class GraphPanelProvider extends DisposableBase {
       case 'unstage-all':
       case 'discard-file':
       case 'discard-all':
-        if (await updateWorkingTree(this.gitService, message)) {
+        if (await this.actionExecutor.history.run(message.type, () => updateWorkingTree(this.gitService, message))) {
           await this.stateEngine.buildGraph();
           await this.handleNodeSelected('working-directory');
         }
@@ -332,7 +344,8 @@ export class GraphPanelProvider extends DisposableBase {
           if (typeof message.message !== 'string' || !message.message.trim()) throw new Error('Enter a commit message.');
           const identity = this.identities.resolve(message.profileId);
           committed = await withActionProgress('Committing staged changes…', async report => {
-            const result = await commitStagedWithGuard(this.gitService, message.message, { date: message.date, identity });
+            const result = await this.actionExecutor.history.run('commit', () =>
+              commitStagedWithGuard(this.gitService, message.message, { date: message.date, identity }));
             report('Refreshing repository graph…');
             await this.stateEngine.buildGraph();
             return result;
@@ -368,7 +381,7 @@ export class GraphPanelProvider extends DisposableBase {
           try {
             const result = await withActionProgress(`Purging "${message.filePath}" from history…`, async report => {
               report('Rewriting history and pushing rewritten branches…');
-              const result = await this.gitService.purgeFileFromHistory(message.filePath, true);
+              const result = await this.actionExecutor.history.run('purge', () => this.gitService.purgeFileFromHistory(message.filePath, true));
               report('Refreshing repository graph…');
               await this.stateEngine.buildGraph();
               return result;
@@ -436,9 +449,8 @@ export class GraphPanelProvider extends DisposableBase {
       case 'execute-interactive-rebase': {
         // The modal owns its busy state and must stay mounted to receive errors.
         const result = await withActionProgress('Rebasing interactively…', async report => {
-          const outcome = await this.gitService.executeInteractiveRebase(
-            message.baseRef, message.items, message.options
-          );
+          const outcome = await this.actionExecutor.history.run('interactive rebase', () =>
+            this.gitService.executeInteractiveRebase(message.baseRef, message.items, message.options));
           report('Refreshing repository graph…');
           await this.stateEngine.buildGraph();
           return outcome;
@@ -505,8 +517,9 @@ export class GraphPanelProvider extends DisposableBase {
     if (reword) this.postMessage({ type: 'loading', loading: true });
     try {
       await withActionProgress(reword ? 'Updating commit message…' : 'Amending previous commit…', async report => {
-        if (reword) await this.gitService.rewordCommitMessage(hash, message.newMessage, hash === graph.headHash);
-        else await this.gitService.amendCommit();
+        if (reword) await this.actionExecutor.history.run('reword', () =>
+          this.gitService.rewordCommitMessage(hash, message.newMessage, hash === graph.headHash));
+        else await this.actionExecutor.history.run('amend', () => this.gitService.amendCommit());
         report('Refreshing repository graph…');
         await this.stateEngine.buildGraph();
         if (!reword) await this.handleNodeSelected('working-directory');

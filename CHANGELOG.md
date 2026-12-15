@@ -2,6 +2,11 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
+## [0.2.9] - Unreleased
+
+### Fixed
+- **Lost commit cleanup** now handles gaps in Git’s reflog numbering without reporting a false “HEAD reflog changed” error.
+
 ## [0.2.8] - 2026-12-15
 
 ### Added

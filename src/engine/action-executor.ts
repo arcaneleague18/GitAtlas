@@ -9,12 +9,17 @@ import { commitStagedWithGuard } from './commit-guard.js';
 import { getValidActions } from './action-engine.js';
 import { offerForcePush, withActionProgress } from '../utils/action-progress.js';
 
+import { ActionHistory } from './action-history.js';
+
 export class ActionExecutor {
+  readonly history: ActionHistory;
   constructor(
     private readonly gitService: GitService,
     private readonly stateEngine: RepositoryStateEngine,
     private readonly outputChannel: vscode.OutputChannel
-  ) {}
+  ) {
+    this.history = new ActionHistory(gitService);
+  }
 
   async handleActionRequest(
     action: ActionKind,
@@ -73,7 +78,8 @@ export class ActionExecutor {
           }
           report(`${verb} — Git is running…`);
           needsRefresh = true;
-          await this.executeCommand(action, node, args);
+          const label = action === 'merge' && args.mergeStrategy === 'squash' ? 'squash merge' : action;
+          await this.history.run(label, () => this.executeCommand(action, node, args));
           report('Refreshing repository graph…');
           await this.stateEngine.buildGraph();
           needsRefresh = false;

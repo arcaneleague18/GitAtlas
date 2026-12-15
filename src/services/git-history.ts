@@ -44,13 +44,14 @@ export async function lostEntries(git: GitCommand): Promise<Map<string, number[]
   const unreachable = new Set((await git.exec(['rev-list', '--reflog', '--not', '--all'])).split(/\r?\n/).filter(Boolean));
   const lost = new Map<string, number[]>();
   if (!unreachable.size) return lost;
-  const entries = await git.exec(['reflog', 'show', '--format=%H', 'HEAD']);
-  entries.trim().split(/\r?\n/).forEach((hash, index) => {
-    if (!hash || !unreachable.has(hash)) return;
+  // Git can skip unreadable records, leaving gaps in the HEAD selectors.
+  const entries = await git.exec(['reflog', 'show', '--format=%gD %H', 'HEAD']);
+  for (const [, index, hash] of entries.matchAll(/^HEAD@\{(\d+)\} ([0-9a-f]+)$/gm)) {
+    if (!unreachable.has(hash)) continue;
     const indexes = lost.get(hash) ?? [];
-    indexes.push(index);
+    indexes.push(Number(index));
     lost.set(hash, indexes);
-  });
+  }
   return lost;
 }
 

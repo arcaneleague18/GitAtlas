@@ -336,6 +336,22 @@
   display: flex;
   gap: var(--space-2);
   z-index: 10;
+  max-width: calc(100% - 2 * var(--space-4));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.history-controls {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.toolbar-button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .toolbar-button {
@@ -358,7 +374,7 @@
   padding: 0 12px;
 }
 
-.toolbar-button:hover {
+.toolbar-button:enabled:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
   border-color: var(--border-accent);

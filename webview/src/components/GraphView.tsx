@@ -122,7 +122,7 @@ export function GraphView() {
     <div
       className={`graph-wrapper ${isInspectorOpen ? 'graph-with-inspector' : ''}`}
     >
-      <div className="graph-container">
+      <div className="graph-container" tabIndex={-1}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -131,7 +131,10 @@ export function GraphView() {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
-          onPaneClick={closeInspector}
+          onPaneClick={event => {
+            event.currentTarget.closest<HTMLElement>('.graph-container')?.focus({ preventScroll: true });
+            closeInspector();
+          }}
           defaultEdgeOptions={defaultEdgeOptions}
           fitView
           fitViewOptions={{ padding: 0.15, maxZoom: 1.5 }}

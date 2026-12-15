@@ -331,6 +331,7 @@ export type WebviewToExtensionMessage =
   | { type: 'open-file'; path: string }
   | { type: 'show-diff'; commitHash: string; filePath: string }
   | { type: 'refresh' }
+  | { type: 'restore-action'; revision: number; direction: 'undo' | 'redo' }
   | {
       type: 'pull';
       remote?: string;
@@ -374,6 +375,7 @@ export type WebviewToExtensionMessage =
   | { type: 'execute-interactive-rebase'; baseRef: string; items: RebaseCommitItem[]; options?: { autostash?: boolean; rebaseMerges?: boolean } };
 
 export interface SerializedGraph extends Omit<RepositoryGraph, 'nodes'> {
+  history?: { revision: number; direction: 'undo' | 'redo'; label: string };
   readonly nodes: readonly [string, GraphNode][];
 }
 
