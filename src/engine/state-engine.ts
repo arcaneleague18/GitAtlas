@@ -64,7 +64,7 @@ export class RepositoryStateEngine extends DisposableBase {
   private _colorIndex = 0;
   private _showLostCommits = false;
   private _currentMaxCount: number;
-  private _totalCommitsAvailable = 0;
+  private _showAgentSessions = false;
 
   constructor(private readonly gitService: GitService) {
     super();
@@ -82,6 +82,10 @@ export class RepositoryStateEngine extends DisposableBase {
   /** Toggle lost commits visibility and rebuild. */
   setShowLostCommits(enabled: boolean): void {
     this._showLostCommits = enabled;
+  }
+
+  setShowAgentSessions(enabled: boolean): void {
+    this._showAgentSessions = enabled;
   }
 
   /** Increase the max commit count for "load more" and rebuild. */
@@ -113,20 +117,29 @@ export class RepositoryStateEngine extends DisposableBase {
 
   private async buildSnapshot(): Promise<RepositoryGraph> {
     // Fetch all raw data in parallel
-    const [head, commits, branches, tags, stashes, remotes, status, repoState] =
+    const limit = this._currentMaxCount;
+    const showLostCommits = this._showLostCommits;
+    const showAgentSessions = this._showAgentSessions;
+    const [head, commits, branches, tags, stashes, remotes, status, repoState, totalCommitCount, sessions] =
       await Promise.all([
         this.gitService.getHead(),
-        this.gitService.getLog(this._currentMaxCount, this._showLostCommits),
+        this.gitService.getLog(limit, showLostCommits),
         this.gitService.getBranches(),
         this.gitService.getTags(),
         this.gitService.getStashes(),
         this.gitService.getRemotes(),
         this.gitService.getStatus(),
         this.gitService.getRepositoryState(),
+        this.gitService.getTotalCommitCount(),
+        this.gitService.getAgentSessions(showAgentSessions ? limit + 1 : 1),
       ]);
 
-    // Track how many commits we got to determine hasMore
-    this._totalCommitsAvailable = commits.length;
+    const hasAgentSessions = sessions.length > 0;
+    const hasMore = limit < 10000 && (
+      totalCommitCount > limit || (showAgentSessions && sessions.length > limit) ||
+      (showLostCommits && commits.filter(c => c.isOrphaned).length >= limit)
+    );
+    if (showAgentSessions) commits.push(...sessions.slice(0, limit));
 
     const nodes = new Map<string, GraphNode>();
     const edges: GraphEdge[] = [];
@@ -355,6 +368,7 @@ export class RepositoryStateEngine extends DisposableBase {
     }
 
     const graph: RepositoryGraph = {
+      totalCommitCount, hasAgentSessions, showAgentSessions, showLostCommits, hasMore,
       nodes,
       edges,
       headHash: head.hash,
@@ -368,7 +382,7 @@ export class RepositoryStateEngine extends DisposableBase {
     this._graph = graph;
     const fingerprint = JSON.stringify([
       Array.from(nodes.entries()), edges, head.hash, head.branch, repoState,
-      remotes, rebaseProgress, this._currentMaxCount, this._showLostCommits,
+      remotes, rebaseProgress, totalCommitCount, hasAgentSessions, showAgentSessions, showLostCommits, hasMore,
     ]);
     if (fingerprint !== this.graphFingerprint) {
       this.graphFingerprint = fingerprint;
@@ -390,8 +404,11 @@ export class RepositoryStateEngine extends DisposableBase {
       state: graph.state,
       timestamp: graph.timestamp,
       remotes: graph.remotes,
-      showLostCommits: this._showLostCommits,
-      hasMore: this._currentMaxCount < 10000 && this._totalCommitsAvailable >= this._currentMaxCount,
+      totalCommitCount: graph.totalCommitCount,
+      hasAgentSessions: graph.hasAgentSessions,
+      showAgentSessions: graph.showAgentSessions,
+      showLostCommits: graph.showLostCommits,
+      hasMore: graph.hasMore,
       rebaseProgress: graph.rebaseProgress,
     };
   }

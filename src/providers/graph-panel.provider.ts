@@ -440,6 +440,11 @@ export class GraphPanelProvider extends DisposableBase {
         break;
       }
 
+      case 'toggle-agent-sessions':
+        this.stateEngine.setShowAgentSessions(message.enabled);
+        void this.stateEngine.buildGraph();
+        break;
+
       case 'toggle-lost-commits':
         this.stateEngine.setShowLostCommits(message.enabled);
         void this.stateEngine.buildGraph();

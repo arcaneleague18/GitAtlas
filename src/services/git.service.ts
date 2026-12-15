@@ -35,11 +35,16 @@ const execFileAsync = promisify(execFile);
 
 /** Delimiter used in git log format strings to separate fields. */
 const FIELD_SEP = '\x1f'; // ASCII Unit Separator
+const LOG_FORMAT = ['%H', '%h', '%P', '%an', '%ae', '%at', '%s', '%D'].join(FIELD_SEP);
 /** Delimiter used in git log format strings to separate records. */
 const RECORD_SEP = '\x1e'; // ASCII Record Separator
 
 /** Maximum buffer size for git commands (50 MB). */
 const MAX_BUFFER = 50 * 1024 * 1024;
+
+// Select by ref reachability, never by the user-editable commit subject.
+const REPOSITORY_REFS = ['--exclude=refs/stash', '--exclude=refs/agents/*', '--all'];
+const SESSION_REFS = ['--glob=refs/agents/*', '--not', '--exclude=refs/agents/*', '--all'];
 
 /**
  * Patterns for files/folders that should typically be in .gitignore.
@@ -199,6 +204,16 @@ export class GitService {
   }
 
 
+  async getTotalCommitCount(): Promise<number> {
+    const count = await this.exec(['rev-list', '--count', '--use-bitmap-index', ...REPOSITORY_REFS]);
+    return Number(count.trim());
+  }
+
+  // A separate page keeps session checkpoints from displacing repository commits.
+  getAgentSessions(maxCount: number): Promise<RawCommit[]> {
+    return this.readLog(maxCount, SESSION_REFS);
+  }
+
   /**
    * Get commit log as parsed objects.
    *
@@ -207,26 +222,24 @@ export class GitService {
    *   the reflog (orphaned commits) and merges them into the result.
    */
   async getLog(maxCount: number = 500, includeReflog: boolean = false): Promise<RawCommit[]> {
-    const format = [
-      '%H',   // hash
-      '%h',   // short hash
-      '%P',   // parent hashes
-      '%an',  // author name
-      '%ae',  // author email
-      '%at',  // author timestamp (unix)
-      '%s',   // subject
-      '%D',   // ref names
-    ].join(FIELD_SEP);
+    const commits = await this.readLog(maxCount, REPOSITORY_REFS);
+    if (includeReflog) {
+      const knownHashes = new Set(commits.map(c => c.hash));
+      const extra = await this.getReflogCommits(maxCount, LOG_FORMAT, knownHashes);
+      commits.push(...extra);
+    }
+    return commits;
+  }
 
+  private async readLog(maxCount: number, refs: string[]): Promise<RawCommit[]> {
     let stdout: string;
     try {
       stdout = await this.exec([
         'log',
         `--max-count=${maxCount}`,
-        `--format=${RECORD_SEP}${format}`,
-        '--exclude=refs/stash',
-        '--all',
+        `--format=${RECORD_SEP}${LOG_FORMAT}`,
         '--topo-order',
+        ...refs,
       ]);
     } catch {
       // No commits yet
@@ -238,7 +251,7 @@ export class GitService {
       .map((r) => r.trim())
       .filter(Boolean);
 
-    const commits = records.map((record) => {
+    return records.map((record) => {
       const fields = record.split(FIELD_SEP);
       return {
         hash: fields[0] ?? '',
@@ -251,20 +264,6 @@ export class GitService {
         refs: fields[7] ?? '',
       };
     });
-
-    // If reflog is requested, find orphaned commits and merge them in
-    if (includeReflog) {
-      const knownHashes = new Set(commits.map((c) => c.hash));
-      const reflogCommits = await this.getReflogCommits(maxCount, format, knownHashes);
-      for (const rc of reflogCommits) {
-        if (!knownHashes.has(rc.hash)) {
-          commits.push(rc);
-          knownHashes.add(rc.hash);
-        }
-      }
-    }
-
-    return commits;
   }
 
   // Match the HEAD reflog against Git's full reachability walk. A truncated

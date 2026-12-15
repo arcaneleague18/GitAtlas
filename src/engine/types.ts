@@ -222,6 +222,11 @@ export type RepositoryState =
 
 /** The complete immutable graph representing the repository state. */
 export interface RepositoryGraph {
+  readonly totalCommitCount: number;
+  readonly hasAgentSessions: boolean;
+  readonly showAgentSessions: boolean;
+  readonly hasMore: boolean;
+  readonly showLostCommits: boolean;
   /** All nodes indexed by ID. */
   readonly nodes: ReadonlyMap<string, GraphNode>;
   /** All structural and operational edges. */
@@ -413,6 +418,7 @@ export type WebviewToExtensionMessage =
     }
   | { type: 'delete-lost-commits'; hashes: string[] | 'all' }
   | { type: 'toggle-lost-commits'; enabled: boolean }
+  | { type: 'toggle-agent-sessions'; enabled: boolean }
   | { type: 'load-more' }
   | { type: 'edit-remote-url' }
   | { type: 'remove-remote-url' }
@@ -451,6 +457,9 @@ export type WebviewToExtensionMessage =
  * structured-cloned across the webview boundary.
  */
 export interface SerializedGraph {
+  readonly totalCommitCount: number;
+  readonly hasAgentSessions: boolean;
+  readonly showAgentSessions: boolean;
   readonly nodes: readonly [string, GraphNode][];
   readonly edges: readonly GraphEdge[];
   readonly headHash: string;

@@ -165,6 +165,24 @@ async function withGitRepo(run) {
   }
 }
 
+test('agent history is separate from paged commits, including shared ancestors and unreferenced turns', () =>
+  withGitRepo(async (service, git) => {
+    assert.deepEqual(await service.getAgentSessions(1), []);
+    const base = git('rev-parse', 'HEAD');
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    const start = git('commit-tree', tree, '-p', base, '-m', 'checkpoint start');
+    const end = git('commit-tree', tree, '-p', start, '-m', 'checkpoint end');
+    const ref = 'refs/agents/example/checkpoints/turn/1';
+    git('update-ref', ref, end);
+    git('commit', '--allow-empty', '-m', 'Agent host session in a regular commit');
+    assert.equal(await service.getTotalCommitCount(), 2);
+    assert.deepEqual((await service.getLog(1, true)).map(c => c.hash), [git('rev-parse', 'HEAD')]);
+    assert.deepEqual((await service.getAgentSessions(10)).map(c => c.hash), [end, start]);
+    git('update-ref', '-d', ref);
+    assert.deepEqual(await service.getAgentSessions(1), []);
+    assert.equal(await service.getTotalCommitCount(), 2);
+  }));
+
 test('squash combines changes into one single-parent commit and protects staged work', () =>
   withGitRepo(async (service, git, root) => {
     const base = git('rev-parse', 'HEAD');

@@ -29,6 +29,7 @@ async function loadEngine() {
 function gitService() {
   return {
     getHead: async () => ({ hash: '', branch: null, isDetached: false }),
+    getTotalCommitCount: async () => 0, getAgentSessions: async () => [],
     getLog: async () => [], getBranches: async () => [], getTags: async () => [],
     getStashes: async () => [], getRemotes: async () => [],
     getStatus: async () => ({ staged: [], modified: [], untracked: [], conflicted: [] }),
@@ -70,6 +71,33 @@ test('a burst of refreshes runs at most one follow-up build and recovers after f
   await assert.rejects(engine.buildGraph(), /Git failed/);
   git.getLog = async () => [];
   await engine.buildGraph();
+  engine.dispose();
+});
+
+test('session visibility and repository totals update independently of loaded nodes', async () => {
+  const Engine = await loadEngine();
+  const git = gitService();
+  const engine = new Engine(git);
+  const snapshots = [];
+  engine.onDidChangeGraph(graph => snapshots.push(engine.serializeGraph(graph)));
+  git.getTotalCommitCount = async () => 15001;
+  await engine.buildGraph();
+  assert.equal(snapshots[0].hasAgentSessions, false);
+  git.getAgentSessions = async () => [{ hash: 'session', shortHash: 'session', parentHashes: [], message: 'checkpoint' }];
+  await engine.buildGraph();
+  assert.equal(snapshots[1].hasAgentSessions, true);
+  assert.equal(engine.graph.nodes.has('session'), false);
+  engine.setShowAgentSessions(true);
+  await engine.buildGraph();
+  assert.equal(engine.graph.nodes.has('session'), true);
+  assert.equal(snapshots[2].showAgentSessions, true);
+  assert.ok(snapshots.every(s => s.totalCommitCount === 15001 && s.hasMore));
+  git.getTotalCommitCount = async () => 15002;
+  await engine.buildGraph();
+  assert.equal(snapshots[3].totalCommitCount, 15002);
+  engine.setShowAgentSessions(false);
+  await engine.buildGraph();
+  assert.equal(engine.graph.nodes.has('session'), false);
   engine.dispose();
 });
 

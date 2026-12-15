@@ -171,6 +171,9 @@ export interface RebaseProgress {
 }
 
 export interface SerializedGraph {
+  readonly totalCommitCount: number;
+  readonly hasAgentSessions: boolean;
+  readonly showAgentSessions: boolean;
   readonly nodes: readonly [string, GraphNode][];
   readonly edges: readonly GraphEdge[];
   readonly headHash: string;
@@ -338,6 +341,7 @@ export type WebviewToExtensionMessage =
     }
   | { type: 'delete-lost-commits'; hashes: string[] | 'all' }
   | { type: 'toggle-lost-commits'; enabled: boolean }
+  | { type: 'toggle-agent-sessions'; enabled: boolean }
   | { type: 'load-more' }
   | { type: 'edit-remote-url' }
   | { type: 'remove-remote-url' }

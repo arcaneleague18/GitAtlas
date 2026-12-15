@@ -139,7 +139,7 @@ export class SidebarProvider
       }
     }
 
-    const commitCount = this.countNodesByKind('commit');
+    const commitCount = this.graph!.totalCommitCount;
     const commitItem = new SidebarTreeItem(
       `Commits: ${commitCount}`,
       vscode.TreeItemCollapsibleState.None,

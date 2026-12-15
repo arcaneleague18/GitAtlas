@@ -69,6 +69,8 @@ export interface GraphStoreState {
   theme: 'dark' | 'light' | 'high-contrast';
   isLoading: boolean;
   commitCount: number;
+  hasAgentSessions: boolean;
+  showAgentSessions: boolean;
   branchCount: number;
   hasMore: boolean;
   showLostCommits: boolean;
@@ -228,6 +230,8 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
   theme: 'dark',
   isLoading: true,
   commitCount: 0,
+  hasAgentSessions: false,
+  showAgentSessions: false,
   branchCount: 0,
   hasMore: false,
   showLostCommits: false,
@@ -628,7 +632,9 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
         repositoryState: graph.state,
         rebaseProgress: graph.rebaseProgress,
         isLoading: false,
-        commitCount: commitNodes.length,
+        commitCount: graph.totalCommitCount,
+        hasAgentSessions: graph.hasAgentSessions,
+        showAgentSessions: graph.showAgentSessions,
         branchCount: branchColorsList.length,
         branchColors: branchColorsList,
         remotes: graph.remotes ?? [],

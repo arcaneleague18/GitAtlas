@@ -56,6 +56,7 @@ export function GraphView() {
     isLoading,
     selectNode,
     commitCount,
+    hasAgentSessions,
     theme,
     isInspectorOpen,
     validActions,
@@ -186,7 +187,7 @@ export function GraphView() {
 
   // Empty state — only when there are truly no nodes at all
   // (if there's a working directory node with changes, show the graph instead)
-  if (commitCount === 0 && storeNodes.length === 0) {
+  if (commitCount === 0 && storeNodes.length === 0 && !hasAgentSessions) {
     return (
       <div className="graph-empty">
         <div className="graph-empty-icon">⎇</div>

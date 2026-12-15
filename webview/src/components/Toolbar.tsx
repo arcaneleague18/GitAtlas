@@ -76,6 +76,8 @@ function ToolbarComponent() {
     headHash,
     hasMore,
     showLostCommits,
+    hasAgentSessions,
+    showAgentSessions,
     lostSelection,
     setLostSelection,
     setShowLostCommits,
@@ -1348,6 +1350,18 @@ function ToolbarComponent() {
             <span>Show Lost Commits</span>
           </label>
         </div>
+        {hasAgentSessions && (
+          <div className="status-item toggle-item">
+            <label className="toggle-label" title="Show agent checkpoints without including them in the commit total">
+              <input
+                type="checkbox"
+                checked={showAgentSessions}
+                onChange={event => postMessage({ type: 'toggle-agent-sessions', enabled: event.target.checked })}
+              />
+              <span>Show Agent Host Sessions</span>
+            </label>
+          </div>
+        )}
         {hasMore && (
           <div className="status-item">
             <button className="load-more-btn" onClick={handleLoadMore}>

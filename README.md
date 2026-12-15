@@ -112,6 +112,7 @@ Git Atlas integrates seamlessly with VS Code's internal language models (like Gi
 
 - **Action Previews with Git Commands** — Before executing any action, a centered modal previews what will happen. It now displays the exact Git commands (e.g. `git push --force-with-lease` vs `git push --force`) that will run behind the scenes, alongside clear danger warnings for destructive operations. 
 - **GitHub Integration** — Detects your remote and fetches Pull Requests, Issues, and CI/CD Action statuses. See CI badges and PR links directly on commits.
+- **Agent host sessions** are hidden by default. When Git Atlas finds session checkpoints, use **Show Agent Host Sessions** beside **Show Lost Commits** to display them. The graph and sidebar show the full local repository commit count even when only part of the graph is loaded. Session-only checkpoints and lost commits are excluded.
 - **Squash merge** combines changes into one commit on your current branch. Choose **Merge** and select **Squash merge**. Commit or stash tracked changes first. If Git reports conflicts, resolve them, stage the files and commit manually.
 - **Lost commits** appear as striped nodes when **Show Lost Commits** is enabled. Open the toolbar trash button, click one commit or Ctrl/Cmd-click several, then choose **Delete selected**. **Delete all lost commits** includes entries beyond the loaded graph. Confirming removes matching HEAD reflog entries, which may prevent recovery. Other reflogs and Git objects are left intact.
 
