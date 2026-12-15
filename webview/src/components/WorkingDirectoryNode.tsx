@@ -1,32 +1,14 @@
-/**
- * WorkingDirectoryNode — Custom React Flow node for uncommitted changes.
- *
- * Features:
- * - Dashed border to distinguish from commit nodes
- * - File change count badges (staged, modified, untracked)
- * - Distinct icon and color scheme
- * - Click to inspect changed files
- * - Only appears when there are actual changes
- */
-
 import React, { useState, useCallback } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { motion } from 'framer-motion';
-import type { FileChange } from '../types';
+import type { WorkingDirectoryNodeData } from '../types';
+import { useGraphStore } from '../store/graph.store';
 
-interface WDNodeDataType {
-  kind: 'working-directory';
-  modified: readonly FileChange[];
-  staged: readonly FileChange[];
-  untracked: readonly string[];
-  conflicted: readonly FileChange[];
-  isSelected: boolean;
-}
-
-function WorkingDirectoryNodeComponent({ data }: NodeProps) {
+function WorkingDirectoryNodeComponent({ id, data }: NodeProps) {
   const [showTooltip, setShowTooltip] = useState(false);
-  const nodeData = data as unknown as WDNodeDataType;
+  const selected = useGraphStore(state => state.selectedNodeId === id);
+  const nodeData = data as unknown as WorkingDirectoryNodeData;
 
   const modifiedCount = nodeData.modified?.length ?? 0;
   const stagedCount = nodeData.staged?.length ?? 0;
@@ -39,7 +21,7 @@ function WorkingDirectoryNodeComponent({ data }: NodeProps) {
 
   return (
     <motion.div
-      className={`wd-node ${nodeData.isSelected ? 'selected' : ''}`}
+      className={`wd-node ${selected ? 'selected' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       initial={{ opacity: 0, scale: 0.8 }}
@@ -47,7 +29,6 @@ function WorkingDirectoryNodeComponent({ data }: NodeProps) {
       transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
       layout
     >
-      {/* Input handle (from nothing — WD is the topmost node) */}
       <Handle
         type="target"
         position={Position.Top}
@@ -60,12 +41,10 @@ function WorkingDirectoryNodeComponent({ data }: NodeProps) {
         }}
       />
 
-      {/* Icon */}
       <div className={`wd-circle ${conflictedCount > 0 ? 'wd-circle-conflicted' : ''}`}>
         <span className="wd-circle-icon">{conflictedCount > 0 ? '!' : '✎'}</span>
       </div>
 
-      {/* Content */}
       <div className="wd-content">
         <div className="wd-title">Uncommitted Changes</div>
         <div className="wd-badges">
@@ -99,7 +78,6 @@ function WorkingDirectoryNodeComponent({ data }: NodeProps) {
         </div>
       </div>
 
-      {/* Output handle (to HEAD commit) */}
       <Handle
         type="source"
         position={Position.Bottom}
@@ -112,7 +90,6 @@ function WorkingDirectoryNodeComponent({ data }: NodeProps) {
         }}
       />
 
-      {/* Hover Tooltip */}
       {showTooltip && (
         <div className="node-tooltip wd-tooltip">
           <div className="tooltip-row">

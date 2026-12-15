@@ -2,6 +2,23 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
+## [0.2.8] - 2026-12-15
+
+### Added
+- **Show Agent Host Sessions** appears beside **Show Lost Commits** when the repository contains agent checkpoints. Sessions are hidden by default. Showing them preserves the current page of repository commits.
+
+### Changed
+- **Repository totals** in the sidebar and graph now count the full local history, even when only part of the graph is loaded. Agent-only checkpoints and lost commits are excluded regardless of visibility.
+- **File history search** marks commits outside the loaded graph so selecting an unavailable result no longer leaves the inspector loading.
+- **Internal organization** now shares message definitions and merge and rebase logic between the extension and webview. Git operations, graph layout, and AI tool execution have separate modules.
+
+### Fixed
+- **GitHub status badges** show the hourglass only when an actual commit status is pending. Commits with no reported statuses show no badge.
+- **Branch actions** preserve the selected branch when several branches point to one commit. Pushes respect the remote shown in the preview.
+- **Interactive rebase** retains edited commit messages across pauses and rejects invalid base revisions. Rewording supports abbreviated Git commands and custom hash lengths.
+- **Conflict resolution** opens the editor without automatically accepting changes. The graph shows the working directory even when conflicts are the only changes.
+- **Graph selection** ignores late responses for previously selected commits and clears lost commits from the selection when they are recovered or removed.
+
 ## [0.2.7] - 2026-12-14
 
 ### Added

@@ -1,30 +1,14 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
-const esbuild = require('esbuild');
-const Module = require('node:module');
-const path = require('node:path');
-
-async function load() {
-  const result = await esbuild.build({
-    stdin: { contents: `export * from './src/ai/runner'; export * from './src/ai/tools'; export * from './src/ai/history'; export * from './src/ai/adapters'; export * from './src/engine/commit-guard'; export * from './src/providers/ai-assistant.provider'; export * from './src/services/git.service';`, resolveDir: process.cwd(), loader: 'ts' },
-    bundle: true, write: false, platform: 'node', format: 'cjs',
-    plugins: [{ name: 'vscode', setup(build) {
-      build.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'mock' }));
-      build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'module.exports = globalThis.__aiVscode;' }));
-    } }],
-  });
-  const mod = new Module(path.resolve('ai-test.cjs'));
-  mod.paths = module.paths;
-  mod._compile(result.outputFiles[0].text, path.resolve('ai-test.cjs'));
-  return mod.exports;
-}
 
 let api;
 const approvals = [];
 class TextPart { constructor(value) { this.value = value; } }
 class ToolPart { constructor(callId, name, input) { Object.assign(this, { callId, name, input }); } }
 class ResultPart { constructor(callId, content) { Object.assign(this, { callId, content }); } }
-globalThis.__aiVscode = {
+const vscode = {
+  lm: {},
   Uri: { joinPath: () => ({}) },
   workspace: { onDidChangeConfiguration: () => ({ dispose() {} }), getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
   window: { showWarningMessage: async () => approvals.shift() },
@@ -33,7 +17,17 @@ globalThis.__aiVscode = {
   LanguageModelChatMessage: { User: content => ({ role: 'user', content }), Assistant: content => ({ role: 'assistant', content }) },
   LanguageModelChatToolMode: { Auto: 0 },
 };
-test.before(async () => { api = await load(); });
+test.before(async () => {
+  api = await load({ source: `
+    export * from './src/ai/runner';
+    export * from './src/ai/tools';
+    export * from './src/ai/history';
+    export * from './src/ai/adapters';
+    export * from './src/ai/git-tools';
+    export * from './src/engine/commit-guard';
+    export * from './src/providers/ai-assistant.provider';
+  ` }, vscode);
+});
 
 const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify({ reason: 'test', ...args }) } });
 function setup(replies, extra = {}) {
@@ -42,9 +36,11 @@ function setup(replies, extra = {}) {
   const controller = new AbortController();
   const options = { messages, signal: controller.signal, emit: event => events.push(event),
     adapter: async (_messages, _signal, onText) => { const reply = replies.shift() ?? { content: 'Finished', toolCalls: [] }; if (reply.content) onText(reply.content); return reply; },
-    prepare: async (_name, args) => args,
-    approve: async name => { approved.push(name); return true; },
-    execute: async name => { writes.push(name); return { success: true, output: 'ok' }; },
+    prepare: async (name, args) => ({ args, execute: async () => {
+      writes.push(name);
+      return { success: true, output: 'ok' };
+    } }),
+    approve: async (name, args, dangerous) => { approved.push({ name, args, dangerous }); return true; },
     refresh: async () => 'updated context', ...extra };
   return { options, messages, events, writes, approved, controller };
 }
@@ -52,8 +48,10 @@ function setup(replies, extra = {}) {
 test('each write, including history rewrite and stash deletion, requires its own approval', async () => {
   const state = setup([{ content: '', toolCalls: [call('1', 'stage_files', { files: ['a.txt'] }), call('2', 'delete_commit', { hash: 'abc1234' }), call('3', 'drop_stash', { index: 0 })] }]);
   assert.equal(await api.runAgent(state.options), 'completed');
-  assert.deepEqual(state.approved, ['stage_files', 'delete_commit', 'drop_stash']);
-  assert.ok(api.DANGEROUS_TOOLS.has('delete_commit') && api.DANGEROUS_TOOLS.has('reword_commit') && api.DANGEROUS_TOOLS.has('drop_stash'));
+  assert.deepEqual(state.approved.map(({ name, dangerous }) => [name, dangerous]), [
+    ['stage_files', false], ['delete_commit', true], ['drop_stash', true],
+  ]);
+  assert.deepEqual(state.writes, ['stage_files', 'delete_commit', 'drop_stash']);
 });
 
 test('denial stops the batch and produces matched results for every skipped call', async () => {
@@ -132,23 +130,15 @@ test('shared commit guard refuses implicit staging, secrets denial and changed i
 test('status reports conflict-only repositories and short hashes resolve before exact HEAD comparison', async () => {
   const fullHash = 'a'.repeat(40), rewritten = [];
   const git = { getStatus: async () => ({ staged: [], modified: [], untracked: [], conflicted: [{ path: 'conflict.txt' }] }), getRepositoryState: async () => 'merging', getHead: async () => ({ hash: fullHash }), exec: async () => fullHash, rewordCommitMessage: async (...args) => rewritten.push(args) };
-  const agent = new api.AiAssistantProvider({}, { graph: null }, {}, git);
-  const result = await agent.executeTool('get_status', {}, new AbortController().signal);
+  const signal = new AbortController().signal;
+  const status = await api.prepareGitTool(git, 'get_status', {}, signal);
+  const result = await status.execute();
   assert.match(result.output, /Conflicted: conflict.txt/);
   assert.doesNotMatch(result.output, /clean/);
-  const args = await agent.prepareTool('reword_commit', { hash: 'aaaaaaa', new_message: 'new', reason: 'test' });
-  await agent.executeTool('reword_commit', args, new AbortController().signal);
+  const reword = await api.prepareGitTool(git, 'reword_commit', { hash: 'aaaaaaa', new_message: 'new', reason: 'test' }, signal);
+  assert.equal(reword.args.hash, fullHash);
+  await reword.execute();
   assert.deepEqual(rewritten[0], [fullHash, 'new', true]);
-});
-
-test('file operations pass literal pathspecs and option boundaries', async () => {
-  const git = new api.GitService('/unused', { appendLine() {} });
-  const commands = [];
-  git.exec = async args => { commands.push(args); return ''; };
-  await git.stageFile('--all');
-  await git.discardFile('[literal].txt');
-  assert.deepEqual(commands[0], ['--literal-pathspecs', 'add', '--', '--all']);
-  assert.deepEqual(commands[1], ['--literal-pathspecs', 'restore', '--', '[literal].txt']);
 });
 
 test('compatible adapter reconstructs streamed tool arguments and rejects incomplete responses', async () => {
@@ -169,28 +159,55 @@ test('compatible adapter reconstructs streamed tool arguments and rejects incomp
   } finally { globalThis.fetch = originalFetch; }
 });
 
+function chatHost(git, sendRequest) {
+  const events = [];
+  let receive;
+  vscode.lm.selectChatModels = async () => [{ id: 'test', sendRequest }];
+  vscode.window.showInformationMessage = async () => 'Execute Action';
+  const agent = new api.AiAssistantProvider({ fsPath: '/unused' }, { graph: null, buildGraph: async () => {} }, {}, git);
+  agent.resolveWebviewView({ webview: {
+    onDidReceiveMessage(callback) { receive = callback; },
+    postMessage(event) { events.push(event); },
+  } });
+  return { events, receive, agent };
+}
+
 test('provider holds its lock through a running Git command and completes after cancellation', async () => {
   let started, release;
   const ready = new Promise(resolve => { started = resolve; });
-  const events = [];
-  const head = { hash: 'a'.repeat(40) };
-  const status = { staged: [], modified: [], untracked: [], conflicted: [] };
-  const git = { getHead: async () => head, getStatus: async () => status, stageFile: async () => { started(); await new Promise(resolve => { release = resolve; }); } };
-  const engine = { graph: null, buildGraph: async () => {} };
-  const agent = new api.AiAssistantProvider({}, engine, {}, git);
-  agent.view = { webview: { postMessage: event => events.push(event) } };
-  agent.createAdapter = async () => async () => ({ content: '', toolCalls: [call('1', 'stage_files', { files: ['a', 'b'] })] });
-  globalThis.__aiVscode.window.showInformationMessage = async () => 'Execute Action';
-  const running = agent.handleChatRequest('stage files', 'run-1');
-  await ready;
-  agent.activeRun.controller.abort();
-  await agent.handleChatRequest('another task', 'run-2');
+  const staged = [];
+  const git = {
+    getHead: async () => ({ hash: 'a'.repeat(40) }),
+    getStatus: async () => ({ staged: [], modified: [], untracked: [], conflicted: [] }),
+    async stageFile(file) {
+      staged.push(file);
+      if (file === 'a') await new Promise(resolve => { release = resolve; started(); });
+    },
+  };
+  const { events, receive, agent } = chatHost(git, async () => ({
+    stream: [new ToolPart('1', 'stage_files', { files: ['a', 'b'], reason: 'test' })],
+  }));
+  const running = receive({ type: 'chat-request', runId: 'run-1', text: 'stage files' });
+  await Promise.race([ready, running.then(() => assert.fail(JSON.stringify(events)))]);
+  await receive({ type: 'cancel-chat', runId: 'run-1' });
+  await receive({ type: 'chat-request', runId: 'run-2', text: 'another task' });
   assert.ok(events.some(event => event.type === 'chat-request-rejected' && event.runId === 'run-2'));
   assert.equal(events.some(event => event.type === 'run-completed' && event.runId === 'run-1'), false);
   release();
   await running;
-  assert.equal(agent.activeRun, null);
+  assert.deepEqual(staged, ['a']);
   assert.ok(events.some(event => event.type === 'run-completed' && event.runId === 'run-1' && event.status === 'cancelled'));
+  agent.dispose();
+});
+
+test('repository changes during approval invalidate the prepared write', async () => {
+  let head = 'first';
+  const git = { getHead: async () => ({ hash: head }), getStatus: async () => ({}), stageFile: assert.fail };
+  const prepared = await api.prepareGitTool(git, 'stage_files', { files: ['one'] }, new AbortController().signal);
+  head = 'second';
+  const result = await prepared.execute();
+  assert.equal(result.success, false);
+  assert.match(result.output, /state changed/);
 });
 
 test('native adapter preserves tool transactions and passes a cancellation token', async () => {
@@ -212,17 +229,27 @@ test('native adapter preserves tool transactions and passes a cancellation token
   assert.equal(token.isCancellationRequested, false);
 });
 
-test('clear chat cancels the host run and invalidates its conversation generation', async () => {
-  let receive;
-  const agent = new api.AiAssistantProvider({}, { graph: null }, {}, {});
-  agent.getHtmlForWebview = () => '';
-  agent.resolveWebviewView({ webview: { onDidReceiveMessage: callback => { receive = callback; } } });
-  const controller = new AbortController();
-  agent.activeRun = { id: 'old-run', controller };
-  agent.chatHistory = [{ role: 'user', content: 'old conversation' }];
-  const generation = agent.chatGeneration;
-  await receive({ type: 'clear-chat', runId: 'old-run' });
-  assert.equal(controller.signal.aborted, true);
-  assert.deepEqual(agent.chatHistory, []);
-  assert.equal(agent.chatGeneration, generation + 1);
+test('clearing chat cancels the model and excludes the old conversation from the next request', async () => {
+  let entered, token;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const requests = [];
+  const { events, receive, agent } = chatHost({}, async (messages, _options, cancellation) => {
+    requests.push(messages);
+    if (requests.length === 1) {
+      token = cancellation;
+      entered();
+      return new Promise(() => {});
+    }
+    return { stream: [new TextPart('new reply')] };
+  });
+  const running = receive({ type: 'chat-request', runId: 'old', text: 'old conversation' });
+  await Promise.race([ready, running.then(() => assert.fail(JSON.stringify(events)))]);
+  await receive({ type: 'clear-chat', runId: 'old' });
+  await running;
+  assert.equal(token.isCancellationRequested, true);
+  await receive({ type: 'chat-request', runId: 'new', text: 'new conversation' });
+  assert.match(JSON.stringify(requests[1]), /new conversation/);
+  assert.doesNotMatch(JSON.stringify(requests[1]), /old conversation/);
+  assert.ok(events.some(event => event.runId === 'new' && event.status === 'completed'));
+  agent.dispose();
 });

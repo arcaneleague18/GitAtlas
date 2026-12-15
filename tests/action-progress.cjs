@@ -1,20 +1,6 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const esbuild = require('esbuild');
-
-async function load(entry, vscode) {
-  const result = await esbuild.build({
-    entryPoints: [entry], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'],
-  });
-  const mod = new Module(path.resolve(entry));
-  mod.paths = module.paths;
-  const originalRequire = mod.require.bind(mod);
-  mod.require = id => id === 'vscode' ? vscode : originalRequire(id);
-  mod._compile(result.outputFiles[0].text, path.resolve(entry));
-  return mod.exports;
-}
 
 function progressHost() {
   const notifications = [];
@@ -73,10 +59,11 @@ test('normal and force pushes keep progress active through Git and refresh only 
     const graph = { nodes: new Map([['main', node]]), currentBranch: 'main' };
     let pushes = 0;
     let refreshes = 0;
-    const git = { async push(branch, mode) {
+    const git = { async push(branch, mode, _setUpstream, remote) {
       assert.equal(notifications[0].active, true);
       assert.equal(branch, 'main');
       assert.equal(mode, pushMode);
+      assert.equal(remote, 'fork');
       pushes++;
     } };
     const state = { graph, async buildGraph() {
@@ -85,11 +72,41 @@ test('normal and force pushes keep progress active through Git and refresh only 
       refreshes++;
     } };
     const executor = new ActionExecutor(git, state, { appendLine() {} });
-    await executor.handleActionRequest('push', 'main', () => {}, { branch: 'main', pushMode });
+    await executor.handleActionRequest('push', 'main', () => {}, { branch: 'main', pushMode, remote: 'fork' });
     assert.equal(pushes, 1);
     assert.equal(refreshes, 1);
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0].active, false);
     if (pushMode !== 'normal') assert.match(notifications[0].options.title, /Force-pushing/);
   }
+});
+test('branch deletion follows the selected label and rejects stale requests without mutating graph nodes', async () => {
+  const { vscode } = progressHost();
+  const prompts = [], deleted = [], errors = [];
+  vscode.window.showWarningMessage = async (message, _options, confirm) => { prompts.push(message); return confirm; };
+  vscode.window.showErrorMessage = message => errors.push(message);
+  const { ActionExecutor, getValidActions, createRepositoryGraph, getGitCommands } = await load({ source: `
+    export * from './src/engine/action-executor';
+    export * from './src/engine/action-engine';
+    export * from './src/engine/repository-graph';
+    export * from './webview/src/components/action-preview';
+  ` }, vscode);
+  const names = ['main', 'other', 'feature/topic', 'origin/feature/topic'];
+  const graph = createRepositoryGraph({
+    commits: [{ hash: 'abcd', shortHash: 'abc', message: 'subject', parentHashes: [] }],
+    branches: names.map(name => ({ name, tipHash: 'abcd', isRemote: name.startsWith('origin/') })),
+    stashes: [], tags: [], status: { staged: [], modified: [], untracked: [], conflicted: [] },
+  }, { currentBranch: 'main', headHash: 'abcd', state: 'clean' });
+  const node = Object.freeze(graph.nodes.get('abcd'));
+  const actions = getValidActions(node.id, graph).filter(action => action.kind === 'delete-branch');
+  assert.deepEqual(actions.map(a => a.args.branchName), ['other', 'feature/topic']);
+  const { kind, args } = actions[1];
+  assert.deepEqual(getGitCommands(kind, node, 'main', 'abcd', args), ['git branch -D feature/topic']);
+  const executor = new ActionExecutor({ deleteBranch: async name => deleted.push(name) }, { graph, buildGraph: async () => {} }, { appendLine() {} });
+  await executor.handleActionRequest(kind, node.id, () => {}, args);
+  await executor.handleActionRequest(kind, node.id, () => {}, { branchName: 'main' });
+  assert.deepEqual(deleted, ['feature/topic']);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /feature\/topic/);
+  assert.equal(errors.length, 1);
 });

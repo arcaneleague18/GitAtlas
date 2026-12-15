@@ -1,15 +1,6 @@
-/**
- * InteractiveRebaseModal — Visual interactive rebase interface for Git Atlas.
- *
- * Allows users to:
- * - Reorder commits with move up/down controls
- * - Set actions per commit: pick, reword, edit, squash, fixup, drop
- * - Edit commit messages inline when reword is selected
- * - Toggle --autostash and --rebase-merges options
- * - Preview the generated git-rebase-todo sequence in real time
- * - Execute or cancel the interactive rebase
- */
-
+import { needsPreviousCommit, normalizeRebase } from '../../../src/shared/rebase';
+import { useVSCodeMessage } from '../hooks/useVSCodeMessage';
+import { getTimeAgo } from '../commit-display';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import type { RebaseCommitItem, RebaseAction } from '../types';
@@ -34,16 +25,6 @@ const ACTION_OPTIONS: { value: RebaseAction; label: string; description: string 
   { value: 'drop', label: 'drop', description: 'Remove commit entirely' },
 ];
 
-function getTimeAgo(timestamp: number): string {
-  const now = Math.floor(Date.now() / 1000);
-  const diff = now - timestamp;
-  if (diff < 60) return 'just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  return `${Math.floor(diff / 2592000)}mo ago`;
-}
-
 function InteractiveRebaseModalComponent({
   baseRef,
   targetLabel,
@@ -61,134 +42,63 @@ function InteractiveRebaseModalComponent({
   const [isExecuting, setIsExecuting] = useState(false);
   const [executeError, setExecuteError] = useState<string | undefined>(undefined);
 
-  // Initialize or reset items when incoming commits change
   useEffect(() => {
-    setItems(commits.map((c) => ({ ...c, action: c.action || 'pick' })));
+    setItems(normalizeRebase(commits));
     setIsExecuting(false);
     setExecuteError(undefined);
   }, [commits]);
 
-  // Listen for rebase result events to update executing/error state
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail) {
-        setIsExecuting(false);
-        if (!detail.success && detail.error) {
-          setExecuteError(detail.error);
-        }
-      }
-    };
-    window.addEventListener('interactive-rebase-result', handler);
-    return () => window.removeEventListener('interactive-rebase-result', handler);
-  }, []);
+  useVSCodeMessage(msg => {
+    if (msg.type !== 'interactive-rebase-result') return;
+    setIsExecuting(false);
+    if (!msg.success) setExecuteError(msg.error);
+  });
 
   const shortBase = baseRef.length > 12 ? baseRef.substring(0, 7) : baseRef;
   const displayTarget = targetLabel || shortBase;
 
-  // Move a commit up in the sequence
-  const handleMoveUp = useCallback((index: number) => {
-    if (index <= 0) return;
-    setItems((prev) => {
-      const next = [...prev];
-      const temp = next[index]!;
-      next[index] = next[index - 1]!;
-      next[index - 1] = temp;
-
-      // Ensure the new first commit is not squash or fixup
-      if (index - 1 === 0 && (next[0]!.action === 'squash' || next[0]!.action === 'fixup')) {
-        next[0] = { ...next[0]!, action: 'pick' };
-      }
-      return next;
+  const move = useCallback((index: number, offset: -1 | 1) => {
+    setItems(previous => {
+      const target = index + offset;
+      if (!previous[target]) return previous;
+      const next = [...previous];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return normalizeRebase(next);
     });
   }, []);
 
-  // Move a commit down in the sequence
-  const handleMoveDown = useCallback((index: number) => {
-    setItems((prev) => {
-      if (index >= prev.length - 1) return prev;
-      const next = [...prev];
-      const temp = next[index]!;
-      next[index] = next[index + 1]!;
-      next[index + 1] = temp;
-
-      // Ensure the new first commit is not squash or fixup
-      if (next[0]!.action === 'squash' || next[0]!.action === 'fixup') {
-        next[0] = { ...next[0]!, action: 'pick' };
-      }
-      return next;
-    });
-  }, []);
-
-  // Change action for a commit
   const handleActionChange = useCallback((index: number, action: RebaseAction) => {
-    setItems((prev) => {
-      const next = [...prev];
-      const current = next[index]!;
-      // First commit cannot be squash or fixup
-      const safeAction = (index === 0 && (action === 'squash' || action === 'fixup')) ? 'pick' : action;
+    setItems(previous => {
+      const next = [...previous];
+      const item = previous[index]!;
       next[index] = {
-        ...current,
-        action: safeAction,
-        newMessage: safeAction === 'reword' ? (current.newMessage ?? current.subject) : current.newMessage,
+        ...item,
+        action,
+        newMessage: action === 'reword' ? (item.newMessage ?? item.subject) : item.newMessage,
       };
-      return next;
+      return normalizeRebase(next);
     });
   }, []);
 
-  // Toggle drop for a commit
-  const handleToggleDrop = useCallback((index: number) => {
-    setItems((prev) => {
-      const next = [...prev];
-      const current = next[index]!;
-      const isDropping = current.action !== 'drop';
-      const newAction: RebaseAction = isDropping ? 'drop' : 'pick';
-      next[index] = { ...current, action: newAction };
-      return next;
-    });
+  const handleMessageChange = useCallback((index: number, newMessage: string) => {
+    setItems(previous => previous.map((item, i) => i === index ? { ...item, newMessage } : item));
   }, []);
 
-  // Update reworded message
-  const handleMessageChange = useCallback((index: number, msg: string) => {
-    setItems((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index]!, newMessage: msg };
-      return next;
-    });
-  }, []);
-
-  // Reset to original commits
   const handleReset = useCallback(() => {
     setItems(commits.map((c) => ({ ...c, action: 'pick', newMessage: undefined })));
     setExecuteError(undefined);
   }, [commits]);
 
-  // Validation
-  const isValid = useMemo(() => {
-    if (items.length === 0) return false;
-    if (items[0]!.action === 'squash' || items[0]!.action === 'fixup') return false;
-    // At least one commit must not be dropped
-    if (items.every((item) => item.action === 'drop')) return false;
-    return true;
-  }, [items]);
+  const firstRetained = items.findIndex(item => item.action !== 'drop');
+  const isValid = firstRetained !== -1;
 
-  // Generated todo preview text
-  const todoPreviewText = useMemo(() => {
-    return items
-      .map((item, idx) => {
-        if (item.action === 'drop') {
-          return `drop ${item.shortHash} ${item.subject}`;
-        }
-        if (item.action === 'reword' && item.newMessage && item.newMessage.trim() !== item.subject.trim()) {
-          return `pick ${item.shortHash} ${item.subject}\nexec git commit --amend -F <msg-file>`;
-        }
-        // Count non-exec lines to find effective index for squash/fixup guard
-        const precedingCommitLines = items.slice(0, idx).filter(i => i.action !== 'drop' || idx === 0).length;
-        const act = precedingCommitLines === 0 && (item.action === 'squash' || item.action === 'fixup') ? 'pick' : item.action;
-        return `${act} ${item.shortHash} ${item.subject}`;
-      })
-      .join('\n');
-  }, [items]);
+  const todoPreviewText = useMemo(() => items.map(item => {
+    const target = item.shortHash + ' ' + item.subject;
+    if (item.action === 'reword' && item.newMessage && item.newMessage.trim() !== item.subject.trim()) {
+      return 'pick ' + target + '\nexec git commit --amend -F <msg-file>';
+    }
+    return item.action + ' ' + target;
+  }).join('\n'), [items]);
 
   const handleStartRebase = () => {
     if (!isValid || isExecuting) return;
@@ -214,7 +124,6 @@ function InteractiveRebaseModalComponent({
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="interactive-rebase-header">
           <div className="interactive-rebase-title-group">
             <span className="interactive-rebase-icon">⤴</span>
@@ -237,7 +146,6 @@ function InteractiveRebaseModalComponent({
           </button>
         </div>
 
-        {/* Body */}
         <div className="interactive-rebase-body">
           <div className="interactive-rebase-instructions">
             Reorder commits or change actions to rewrite the history of <strong>{currentBranch ?? 'HEAD'}</strong>.
@@ -261,19 +169,18 @@ function InteractiveRebaseModalComponent({
               {items.map((item, index) => {
                 const isFirst = index === 0;
                 const isLast = index === items.length - 1;
-                const isMeld = item.action === 'squash' || item.action === 'fixup';
+                const isMeld = needsPreviousCommit(item.action);
 
                 return (
                   <div
                     key={item.hash}
                     className={`interactive-rebase-row ${item.action}`}
                   >
-                    {/* Move controls */}
                     <div className="interactive-rebase-order-controls">
                       <button
                         className="interactive-rebase-order-btn"
                         disabled={isFirst}
-                        onClick={() => handleMoveUp(index)}
+                        onClick={() => move(index, -1)}
                         title="Move commit earlier in sequence"
                       >
                         ▲
@@ -281,14 +188,13 @@ function InteractiveRebaseModalComponent({
                       <button
                         className="interactive-rebase-order-btn"
                         disabled={isLast}
-                        onClick={() => handleMoveDown(index)}
+                        onClick={() => move(index, 1)}
                         title="Move commit later in sequence"
                       >
                         ▼
                       </button>
                     </div>
 
-                    {/* Action Selector */}
                     <select
                       className={`interactive-rebase-action-select ${item.action}`}
                       value={item.action}
@@ -298,19 +204,17 @@ function InteractiveRebaseModalComponent({
                         <option
                           key={opt.value}
                           value={opt.value}
-                          disabled={isFirst && (opt.value === 'squash' || opt.value === 'fixup')}
+                          disabled={(firstRetained < 0 || index <= firstRetained) && needsPreviousCommit(opt.value)}
                         >
                           {opt.label} — {opt.description}
                         </option>
                       ))}
                     </select>
 
-                    {/* Commit hash */}
                     <span className="interactive-rebase-commit-hash">
                       {item.shortHash}
                     </span>
 
-                    {/* Commit details & inline editor */}
                     <div className="interactive-rebase-commit-content">
                       {isMeld && (
                         <span className="interactive-rebase-meld-indicator">↳</span>
@@ -337,10 +241,9 @@ function InteractiveRebaseModalComponent({
                       </div>
                     </div>
 
-                    {/* Quick drop toggle */}
                     <button
                       className="interactive-rebase-drop-btn"
-                      onClick={() => handleToggleDrop(index)}
+                      onClick={() => handleActionChange(index, item.action === 'drop' ? 'pick' : 'drop')}
                       title={item.action === 'drop' ? 'Restore commit' : 'Drop commit'}
                     >
                       {item.action === 'drop' ? '↺' : '✕'}
@@ -351,14 +254,12 @@ function InteractiveRebaseModalComponent({
             </div>
           )}
 
-          {/* Inline execution error */}
           {executeError && (
             <div style={{ color: '#f85149', padding: '12px 16px', background: 'rgba(248, 81, 73, 0.1)', borderRadius: '6px', fontSize: '12px', marginTop: '8px' }}>
               <strong>Rebase failed:</strong> {executeError}
             </div>
           )}
 
-          {/* Rebase Options */}
           {items.length > 0 && (
             <div className="interactive-rebase-options">
               <label className="interactive-rebase-option-label">
@@ -381,7 +282,6 @@ function InteractiveRebaseModalComponent({
             </div>
           )}
 
-          {/* Live Todo Preview */}
           {items.length > 0 && (
             <div>
               <button
@@ -401,7 +301,6 @@ function InteractiveRebaseModalComponent({
           )}
         </div>
 
-        {/* Footer */}
         <div className="interactive-rebase-footer">
           <button
             className="interactive-rebase-btn interactive-rebase-btn-reset"
@@ -420,13 +319,11 @@ function InteractiveRebaseModalComponent({
             </button>
             <button
               className="interactive-rebase-btn interactive-rebase-btn-start"
-              disabled={!isValid || isLoading || items.length === 0 || isExecuting}
+              disabled={!isValid || isLoading || isExecuting}
               onClick={handleStartRebase}
               title={
                 !isValid
-                  ? items.every((i) => i.action === 'drop')
-                    ? 'Cannot drop all commits'
-                    : 'First commit cannot be squash or fixup'
+                  ? 'Cannot drop all commits'
                   : isExecuting
                     ? 'Rebase in progress...'
                     : `Start interactive rebase of ${items.length} commit${items.length !== 1 ? 's' : ''}`

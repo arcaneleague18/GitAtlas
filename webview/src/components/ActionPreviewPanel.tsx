@@ -1,70 +1,30 @@
-/**
- * ActionPreviewPanel — Confirmation overlay for Git actions.
- *
- * Shows before execution:
- * - Action name + icon
- * - Mergeability status (for merge/rebase actions)
- * - Plain-English description of what will happen
- * - Graph impact summary (textual before → after)
- * - Warning for dangerous actions
- * - Proceed / Cancel buttons
- */
-
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import type { ValidAction, EdgeKind, NodeDetails, PushStatusResult } from '../types';
+import type { ValidAction, ActionArgs, MergeStrategy, MergeabilityResult, NodeDetails, PushStatusResult } from '../types';
+
+import { ACTION_ICONS, getGitCommands, getGraphImpact } from './action-preview';
 
 interface ActionPreviewPanelProps {
   action: ValidAction;
   nodeDetails: NodeDetails;
   headHash: string;
   currentBranch: string | null;
-  mergeability?: {
-    canMerge: boolean;
-    status: 'clean' | 'conflicts' | 'up-to-date' | 'fast-forward' | 'error';
-    conflictFiles: string[];
-    aheadBehind: { ahead: number; behind: number };
-    message: string;
-  } | null;
+  mergeability?: MergeabilityResult | null;
   isCheckingMerge?: boolean;
   pushStatus?: PushStatusResult | null;
   isCheckingPush?: boolean;
-  onProceed: (extraArgs?: Record<string, any>) => void;
+  onProceed: (extraArgs?: ActionArgs) => void;
   onCancel: () => void;
   onSwitchToInteractive?: () => void;
   existingBranches?: string[];
 }
 
-const ACTION_ICONS: Record<string, string> = {
-  switch: '↗',
-  branch: '⎇',
-  tag: '🏷',
-  merge: '⤵',
-  rebase: '⤴',
-  'rebase-interactive': '⚙',
-  'cherry-pick': '🍒',
-  reset: '⟲',
-  'reset-soft': '⟲',
-  'reset-mixed': '⟲',
-  revert: '↩',
-  push: '↑',
-  pull: '↓',
-  fetch: '↓',
-  commit: '✓',
-  'delete-branch': '✕',
-  'create-tag': '🏷',
-  'push-tag': '↑',
-  'delete-tag': '✕',
-  'delete-remote-tag': '✕',
-  stash: '📦',
-  'apply-stash': '📤',
-  'pop-stash': '📤',
-  'reword': '✏️',
-  'rebase-continue': '►',
-  'rebase-skip': '»',
-  'rebase-abort': '✕',
-  'create-tracking-branch': '⎇',
-};
+const strategies: { value: MergeStrategy; name: string; description: string }[] = [
+  { value: 'ff', name: 'Fast-forward', description: 'Move branch pointer forward when possible, otherwise create merge commit' },
+  { value: 'no-ff', name: 'No fast-forward', description: 'Always create a merge commit, even if fast-forward is possible' },
+  { value: 'ff-only', name: 'Fast-forward only', description: 'Merge only if fast-forward is possible, fail otherwise' },
+  { value: 'squash', name: 'Squash merge', description: 'Combine changes into one commit. Commit or stash tracked changes first.' },
+];
 
 function ActionPreviewPanelComponent({
   action,
@@ -94,47 +54,34 @@ function ActionPreviewPanelComponent({
   const isPushTagAction = action.kind === 'push-tag';
   const isDeleteTagAction = action.kind === 'delete-tag';
   const isDeleteRemoteTagAction = action.kind === 'delete-remote-tag';
-  const pushMode = (action as any).args?.pushMode ?? 'normal';
+  const pushMode = action.args?.pushMode ?? 'normal';
   const [allowDivergeCommit, setAllowDivergeCommit] = useState(false);
 
-  // Merge strategy state
-  const [mergeStrategy, setMergeStrategy] = useState<'ff' | 'no-ff' | 'ff-only' | 'squash'>('ff');
+  const [mergeStrategy, setMergeStrategy] = useState<MergeStrategy>('ff');
   const [mergeMessage, setMergeMessage] = useState('');
 
-  // Rebase options state
   const [autostash, setAutostash] = useState(true);
   const [rebaseMerges, setRebaseMerges] = useState(false);
 
-  // Tracking branch state
   const defaultTrackingBranchName = useMemo(() => {
     return nodeDetails.label.replace(/^[^/]+\//, '');
   }, [nodeDetails.label]);
   const [trackingBranchName, setTrackingBranchName] = useState(defaultTrackingBranchName);
   const [switchAfterCreate, setSwitchAfterCreate] = useState(true);
 
-  // Tag states
   const tagsOnCommit: string[] = useMemo(() => {
-    const list = (action as any).args?.tags || (nodeDetails.tags as string[]) || [];
+    const list = action.args?.tags || nodeDetails.tags || [];
     return Array.from(new Set(list));
   }, [action, nodeDetails.tags]);
 
   const [tagName, setTagName] = useState('');
   const [tagMessage, setTagMessage] = useState('');
 
-  const [selectedPushTag, setSelectedPushTag] = useState<string>(
-    (action as any).args?.defaultTag || tagsOnCommit[0] || ''
+  const [selectedTag, setSelectedTag] = useState(
+    action.args?.defaultTag || action.args?.tagName || tagsOnCommit[0] || ''
   );
   const [pushAllTags, setPushAllTags] = useState(false);
-  const pushTagRemote = (action as any).args?.remote || 'origin';
-
-  const [selectedDeleteTag, setSelectedDeleteTag] = useState<string>(
-    (action as any).args?.defaultTag || (action as any).args?.tagName || tagsOnCommit[0] || ''
-  );
-
-  const [selectedRemoteDeleteTag, setSelectedRemoteDeleteTag] = useState<string>(
-    (action as any).args?.defaultTag || (action as any).args?.tagName || tagsOnCommit[0] || ''
-  );
-  const deleteTagRemote = (action as any).args?.remote || 'origin';
+  const tagRemote = action.args?.remote || 'origin';
 
   const isBranchNameTaken = useMemo(() => {
     if (!isTrackingBranchAction) return false;
@@ -142,66 +89,51 @@ function ActionPreviewPanelComponent({
     return existingBranches.includes(trimmed);
   }, [isTrackingBranchAction, existingBranches, trackingBranchName]);
 
-  const isTrackingBranchInvalid = isTrackingBranchAction && (!trackingBranchName.trim() || isBranchNameTaken);
-
-  const isTagInvalid =
-    (isCreateTagAction && !tagName.trim()) ||
-    (isPushTagAction && !pushAllTags && !selectedPushTag.trim()) ||
-    (isDeleteTagAction && !selectedDeleteTag.trim()) ||
-    (isDeleteRemoteTagAction && !selectedRemoteDeleteTag.trim());
-
-  // For merge conflicts, we allow proceeding (the merge will be attempted and
-  // conflicts will land in the working tree for resolution). We only block
-  // when the status is 'up-to-date' or 'error', not 'conflicts'.
   const mergeHasConflicts = isMergeOnly && mergeability?.status === 'conflicts';
-  const isProceedDisabled = !!(
-    (isMergeAction && (isCheckingMerge || (mergeability && !mergeability.canMerge && !mergeHasConflicts))) ||
-    (isPushAction && (isCheckingPush || (pushStatus && pushStatus.isRemoteUpdated && pushMode !== 'force' && pushMode !== 'force-with-lease'))) ||
-    (isCommitAction && (isCheckingPush || (pushStatus && pushStatus.isRemoteUpdated && !allowDivergeCommit))) ||
-    isTrackingBranchInvalid ||
-    isTagInvalid
-  );
+  const conflicts = isMergeAction && mergeability && !mergeability.canMerge
+    ? mergeability.conflictFiles : isPushOrCommit && pushStatus?.hasConflicts ? pushStatus.conflictFiles : [];
+  const disabledReason =
+    isMergeAction && isCheckingMerge ? 'Checking mergeability...' :
+    isMergeAction && mergeability && !mergeability.canMerge && !mergeHasConflicts ? 'Cannot merge' :
+    isPushAction && isCheckingPush ? 'Checking remote repository...' :
+    isPushAction && pushStatus && pushStatus.isRemoteUpdated && pushMode !== 'force' && pushMode !== 'force-with-lease' ? 'Cannot push: remote has new changes. Pull or rebase first.' :
+    isCommitAction && isCheckingPush ? 'Checking remote repository...' :
+    isCommitAction && pushStatus && pushStatus.isRemoteUpdated && !allowDivergeCommit ? 'Remote has new changes. Pull or rebase first, or check "Commit anyway".' :
+    isTrackingBranchAction && !trackingBranchName.trim() ? 'Branch name cannot be empty' :
+    isTrackingBranchAction && isBranchNameTaken ? 'A local branch with this name already exists' :
+    isCreateTagAction && !tagName.trim() ? 'Tag name cannot be empty' :
+    isPushTagAction && !pushAllTags && !selectedTag.trim() ? 'Please select or enter a tag to push' :
+    isDeleteTagAction && !selectedTag.trim() ? 'Please select a tag to delete' :
+    isDeleteRemoteTagAction && !selectedTag.trim() ? 'Please select a tag to delete from remote' :
+    undefined;
+  const isProceedDisabled = !!disabledReason;
 
-  const graphImpact = useMemo(
-    () =>
-      getGraphImpact(
-        action.kind,
-        nodeDetails,
-        shortHead,
-        currentBranch,
-        targetShort,
-        trackingBranchName.trim(),
-        switchAfterCreate,
-        {
-          squash: mergeStrategy === 'squash',
-          tagName: tagName.trim(),
-          pushTag: pushAllTags ? 'all' : selectedPushTag.trim(),
-          pushRemote: pushTagRemote,
-          deleteTag: selectedDeleteTag.trim(),
-          deleteRemoteTag: selectedRemoteDeleteTag.trim(),
-          deleteRemote: deleteTagRemote,
-          isNewBranch: pushStatus?.status === 'new-branch' || !pushStatus?.remoteBranch,
-        }
-      ),
-    [
-      action.kind,
-      nodeDetails,
-      shortHead,
-      currentBranch,
-      targetShort,
-      mergeStrategy,
-      trackingBranchName,
-      switchAfterCreate,
-      tagName,
-      pushAllTags,
-      selectedPushTag,
-      pushTagRemote,
-      selectedDeleteTag,
-      selectedRemoteDeleteTag,
-      deleteTagRemote,
-      pushStatus,
-    ]
-  );
+  function selectedOptions(): ActionArgs {
+    switch (action.kind) {
+      case 'merge': return { mergeStrategy, mergeMessage };
+      case 'rebase': return { autostash, rebaseMerges };
+      case 'create-tracking-branch': return { branchName: trackingBranchName.trim(), switch: switchAfterCreate };
+      case 'create-tag': return { tagName: tagName.trim(), tagMessage: tagMessage.trim() || undefined };
+      case 'push-tag': return {
+        tagName: pushAllTags ? tagsOnCommit.join(', ') : selectedTag.trim(),
+        remote: tagRemote,
+        allTags: pushAllTags ? tagsOnCommit : undefined,
+      };
+      case 'delete-tag': return { tagName: selectedTag.trim() };
+      case 'delete-remote-tag': return { tagName: selectedTag.trim(), remote: tagRemote };
+      case 'push': return {
+        branch: nodeDetails.kind === 'branch' ? nodeDetails.label : currentBranch,
+        setUpstream: pushStatus?.status === 'new-branch' || !pushStatus?.remoteBranch,
+        remote: pushStatus?.remoteBranch?.split('/')[0],
+        pushMode,
+      };
+      default: return {};
+    }
+  }
+
+  const options = { ...action.args, ...selectedOptions() };
+  const graphImpact = getGraphImpact(action.kind, nodeDetails, shortHead, currentBranch, targetShort, options);
+  const commands = getGitCommands(action.kind, nodeDetails, currentBranch, headHash, options);
 
   return (
     <motion.div
@@ -220,13 +152,11 @@ function ActionPreviewPanelComponent({
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
       >
-      {/* Header */}
       <div className="action-preview-header">
         <span className="action-preview-icon">{icon}</span>
         <span className="action-preview-title">{action.label}</span>
       </div>
 
-      {/* Mergeability Banner */}
       {isMergeAction && (
         <div className={`mergeability-banner ${
           isCheckingMerge ? 'checking' :
@@ -249,20 +179,6 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Conflict file list */}
-      {isMergeAction && mergeability && !mergeability.canMerge && mergeability.conflictFiles.length > 0 && (
-        <div className="mergeability-conflicts">
-          <div className="mergeability-conflicts-title">Conflicting files:</div>
-          {mergeability.conflictFiles.map((f, i) => (
-            <div key={i} className="mergeability-conflict-file">
-              <span className="mergeability-conflict-icon">⚠</span>
-              <span>{f}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Remote Status Banner (for Push and Commit actions) */}
       {isPushOrCommit && (
         <div className={`mergeability-banner ${
           isCheckingPush ? 'checking' :
@@ -293,20 +209,18 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Conflict file list */}
-      {isPushOrCommit && pushStatus && pushStatus.hasConflicts && pushStatus.conflictFiles.length > 0 && (
+      {conflicts.length > 0 && (
         <div className="mergeability-conflicts">
-          <div className="mergeability-conflicts-title">Conflicting files with remote:</div>
-          {pushStatus.conflictFiles.map((f, i) => (
+          <div className="mergeability-conflicts-title">Conflicting files{isPushOrCommit ? ' with remote' : ''}</div>
+          {conflicts.map((f, i) => (
             <div key={i} className="mergeability-conflict-file">
-              <span className="mergeability-conflict-icon">!</span>
+              <span className="mergeability-conflict-icon">{isPushOrCommit ? '!' : '⚠'}</span>
               <span>{f}</span>
             </div>
           ))}
         </div>
       )}
 
-      {/* Allow Diverge Checkbox for Commit action */}
       {isCommitAction && pushStatus && pushStatus.isRemoteUpdated && (
         <div style={{
           padding: '8px 16px',
@@ -329,25 +243,23 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Description */}
       <div className="action-preview-section">
         <div className="action-preview-section-label">What this does</div>
         <div className="action-preview-description">
-          {isCommitAction && (action as any).args?.message
-            ? `Commit ${(action as any).args.stagedCount ? `${(action as any).args.stagedCount} ` : ''}staged file${(action as any).args.stagedCount !== 1 ? 's' : ''} with message: "${(action as any).args.message}"`
+          {isCommitAction && action.args?.message
+            ? `Commit ${action.args.stagedCount ? `${action.args.stagedCount} ` : ''}staged file${action.args.stagedCount !== 1 ? 's' : ''} with message: "${action.args.message}"`
             : isCreateTagAction
             ? `Create a new Git tag at commit ${targetShort}`
             : isPushTagAction
-            ? `Push Git tag "${pushAllTags ? tagsOnCommit.join(', ') : (selectedPushTag || tagsOnCommit[0] || '')}" onto remote (${pushTagRemote})`
+            ? `Push Git tag "${pushAllTags ? tagsOnCommit.join(', ') : (selectedTag || tagsOnCommit[0] || '')}" onto remote (${tagRemote})`
             : isDeleteTagAction
-            ? `Delete local Git tag "${selectedDeleteTag || tagsOnCommit[0] || ''}"`
+            ? `Delete local Git tag "${selectedTag || tagsOnCommit[0] || ''}"`
             : isDeleteRemoteTagAction
-            ? `Delete Git tag "${selectedRemoteDeleteTag || tagsOnCommit[0] || ''}" from remote repository (${deleteTagRemote})`
+            ? `Delete Git tag "${selectedTag || tagsOnCommit[0] || ''}" from remote repository (${tagRemote})`
             : action.description}
         </div>
       </div>
 
-      {/* Graph Impact */}
       <div className="action-preview-section">
         <div className="action-preview-section-label">Graph Impact</div>
         <div className="action-preview-impact">
@@ -360,39 +272,10 @@ function ActionPreviewPanelComponent({
         </div>
       </div>
 
-      {/* Git Commands */}
       <div className="action-preview-section">
         <div className="action-preview-section-label">Commands</div>
         <div className="action-preview-commands">
-          {getGitCommands(
-            action.kind,
-            nodeDetails,
-            currentBranch,
-            headHash,
-            isMergeOnly ? mergeStrategy : undefined,
-            (action as any).args?.pushMode,
-            isMergeOnly ? mergeMessage : undefined,
-            isRebaseOnly
-              ? { autostash, rebaseMerges, ...(action as any).args }
-              : isTrackingBranchAction
-              ? { branchName: trackingBranchName.trim(), switch: switchAfterCreate }
-              : isCreateTagAction
-              ? { tagName: tagName.trim(), tagMessage: tagMessage.trim() }
-              : isPushTagAction
-              ? { tagName: selectedPushTag.trim(), remote: pushTagRemote, allTags: pushAllTags ? tagsOnCommit : undefined }
-              : isDeleteTagAction
-              ? { tagName: selectedDeleteTag.trim() }
-              : isDeleteRemoteTagAction
-              ? { tagName: selectedRemoteDeleteTag.trim(), remote: deleteTagRemote }
-              : isPushAction
-              ? {
-                  branch: (nodeDetails.kind === 'branch' ? nodeDetails.label : currentBranch) || currentBranch,
-                  setUpstream: pushStatus?.status === 'new-branch' || !pushStatus?.remoteBranch,
-                  remote: pushStatus?.remoteBranch ? pushStatus.remoteBranch.split('/')[0] : 'origin',
-                  ...(action as any).args,
-                }
-              : (action as any).args
-          ).map((cmd, i) => (
+          {commands.map((cmd, i) => (
             <div key={i} className="action-preview-command-line">
               <span className="action-preview-command-prompt">$</span>
               <code>{cmd}</code>
@@ -401,7 +284,6 @@ function ActionPreviewPanelComponent({
         </div>
       </div>
 
-      {/* Danger Warning */}
       {action.isDangerous && (
         <div className="action-preview-warning">
           <span className="action-preview-warning-icon">⚠</span>
@@ -409,7 +291,6 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Rebase Options */}
       {isRebaseOnly && (
         <div className="action-preview-section">
           <div className="action-preview-section-label">Rebase Options</div>
@@ -475,58 +356,20 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Merge Strategy Selector */}
       {isMergeOnly && (
         <div className="action-preview-section">
           <div className="action-preview-section-label">Merge Strategy</div>
           <div className="merge-strategy-options">
-            <label className={`merge-strategy-option ${mergeStrategy === 'ff' ? 'selected' : ''}`}>
-              <input
-                type="radio"
-                name="mergeStrategy"
-                value="ff"
-                checked={mergeStrategy === 'ff'}
-                onChange={() => setMergeStrategy('ff')}
-              />
-              <div className="merge-strategy-content">
-                <span className="merge-strategy-name">Fast-forward</span>
-                <span className="merge-strategy-desc">Move branch pointer forward when possible, otherwise create merge commit</span>
-              </div>
-            </label>
-            <label className={`merge-strategy-option ${mergeStrategy === 'no-ff' ? 'selected' : ''}`}>
-              <input
-                type="radio"
-                name="mergeStrategy"
-                value="no-ff"
-                checked={mergeStrategy === 'no-ff'}
-                onChange={() => setMergeStrategy('no-ff')}
-              />
-              <div className="merge-strategy-content">
-                <span className="merge-strategy-name">No fast-forward</span>
-                <span className="merge-strategy-desc">Always create a merge commit, even if fast-forward is possible</span>
-              </div>
-            </label>
-            <label className={`merge-strategy-option ${mergeStrategy === 'ff-only' ? 'selected' : ''}`}>
-              <input
-                type="radio"
-                name="mergeStrategy"
-                value="ff-only"
-                checked={mergeStrategy === 'ff-only'}
-                onChange={() => setMergeStrategy('ff-only')}
-              />
-              <div className="merge-strategy-content">
-                <span className="merge-strategy-name">Fast-forward only</span>
-                <span className="merge-strategy-desc">Merge only if fast-forward is possible, fail otherwise</span>
-              </div>
-            </label>
-            <label className={`merge-strategy-option ${mergeStrategy === 'squash' ? 'selected' : ''}`}>
-              <input type="radio" name="mergeStrategy" value="squash"
-                checked={mergeStrategy === 'squash'} onChange={() => setMergeStrategy('squash')} />
-              <div className="merge-strategy-content">
-                <span className="merge-strategy-name">Squash merge</span>
-                <span className="merge-strategy-desc">Combine changes into one commit. Commit or stash tracked changes first.</span>
-              </div>
-            </label>
+            {strategies.map(({ value, name, description }) => (
+              <label key={value} className={`merge-strategy-option ${mergeStrategy === value ? 'selected' : ''}`}>
+                <input type="radio" name="mergeStrategy" value={value}
+                  checked={mergeStrategy === value} onChange={() => setMergeStrategy(value)} />
+                <div className="merge-strategy-content">
+                  <span className="merge-strategy-name">{name}</span>
+                  <span className="merge-strategy-desc">{description}</span>
+                </div>
+              </label>
+            ))}
           </div>
           {mergeStrategy !== 'ff-only' && (
             <div className="merge-message-input-container" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -542,7 +385,6 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Tracking Branch Options */}
       {isTrackingBranchAction && (
         <div className="action-preview-section">
           <div className="action-preview-section-label">Local Branch Settings</div>
@@ -589,7 +431,6 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Create Tag Options */}
       {isCreateTagAction && (
         <div className="action-preview-section">
           <div className="action-preview-section-label">Tag Settings</div>
@@ -639,214 +480,34 @@ function ActionPreviewPanelComponent({
         </div>
       )}
 
-      {/* Push Tag Options */}
-      {isPushTagAction && (
-        <div className="action-preview-section">
-          <div className="action-preview-section-label">Push Tag Settings</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {tagsOnCommit.length > 1 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <label style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                  Select Tag to Push:
-                </label>
-                <select
-                  value={pushAllTags ? '__all__' : selectedPushTag}
-                  onChange={(e) => {
-                    if (e.target.value === '__all__') {
-                      setPushAllTags(true);
-                    } else {
-                      setPushAllTags(false);
-                      setSelectedPushTag(e.target.value);
-                    }
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-default)',
-                    borderRadius: 'var(--radius-sm)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                    outline: 'none',
-                  }}
-                >
-                  {tagsOnCommit.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                  <option value="__all__">Push all tags ({tagsOnCommit.join(', ')})</option>
-                </select>
-              </div>
-            ) : tagsOnCommit.length === 1 ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Tag to Push:</span>
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: 'var(--text-primary)',
-                    background: 'var(--bg-tertiary)',
-                    padding: '2px 8px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  🏷 {tagsOnCommit[0]}
-                </span>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <label style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Tag Name to Push:</label>
-                <input
-                  type="text"
-                  value={selectedPushTag}
-                  onChange={(e) => setSelectedPushTag(e.target.value)}
-                  placeholder="v1.0.0"
-                  style={{
-                    padding: '6px 10px',
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-default)',
-                    borderRadius: 'var(--radius-sm)',
-                    color: 'var(--text-primary)',
-                    fontSize: '12px',
-                    outline: 'none',
-                  }}
-                />
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-              <span style={{ color: 'var(--text-secondary)' }}>Remote:</span>
-              <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{pushTagRemote}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Tag Options */}
-      {isDeleteTagAction && (
-        <div className="action-preview-section">
-          <div className="action-preview-section-label">Select Tag to Delete</div>
+      {(isPushTagAction || isDeleteTagAction || isDeleteRemoteTagAction) && (
+        <div className="action-preview-section tag-options">
+          <label className="action-preview-section-label" htmlFor="action-tag">
+            {isPushTagAction ? 'Select Tag to Push' : isDeleteTagAction ? 'Select Tag to Delete' : 'Select Remote Tag to Delete'}
+          </label>
           {tagsOnCommit.length > 1 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <select
-                value={selectedDeleteTag}
-                onChange={(e) => setSelectedDeleteTag(e.target.value)}
-                style={{
-                  padding: '6px 10px',
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                  outline: 'none',
-                }}
-              >
-                {tagsOnCommit.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : tagsOnCommit.length === 1 ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-              <span style={{ color: 'var(--text-secondary)' }}>Local Tag:</span>
-              <span
-                style={{
-                  fontWeight: 600,
-                  color: 'var(--text-danger)',
-                  background: 'rgba(248, 81, 73, 0.1)',
-                  padding: '2px 8px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid rgba(248, 81, 73, 0.2)',
-                }}
-              >
-                🏷 {tagsOnCommit[0]}
-              </span>
-            </div>
-          ) : (
-            <input
-              type="text"
-              value={selectedDeleteTag}
-              onChange={(e) => setSelectedDeleteTag(e.target.value)}
-              placeholder="Tag name to delete"
-              style={{
-                padding: '6px 10px',
-                background: 'var(--bg-tertiary)',
-                border: '1px solid var(--border-default)',
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--text-primary)',
-                fontSize: '12px',
-                outline: 'none',
+            <select
+              id="action-tag"
+              value={pushAllTags ? '' : selectedTag}
+              onChange={event => {
+                const value = event.target.value;
+                setPushAllTags(!value);
+                if (value) setSelectedTag(value);
               }}
-            />
+            >
+              {tagsOnCommit.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+              {isPushTagAction && <option value="">Push all tags ({tagsOnCommit.join(', ')})</option>}
+            </select>
+          ) : tagsOnCommit.length === 1 ? (
+            <strong className={isPushTagAction ? '' : 'danger'}>🏷 {selectedTag}</strong>
+          ) : (
+            <input id="action-tag" value={selectedTag} placeholder="v1.0.0"
+              onChange={event => setSelectedTag(event.target.value)} />
           )}
+          {!isDeleteTagAction && <span>Remote: {tagRemote}</span>}
         </div>
       )}
 
-      {/* Delete Remote Tag Options */}
-      {isDeleteRemoteTagAction && (
-        <div className="action-preview-section">
-          <div className="action-preview-section-label">Select Remote Tag to Delete</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {tagsOnCommit.length > 1 ? (
-              <select
-                value={selectedRemoteDeleteTag}
-                onChange={(e) => setSelectedRemoteDeleteTag(e.target.value)}
-                style={{
-                  padding: '6px 10px',
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                  outline: 'none',
-                }}
-              >
-                {tagsOnCommit.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            ) : tagsOnCommit.length === 1 ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Remote Tag:</span>
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: 'var(--text-danger)',
-                    background: 'rgba(248, 81, 73, 0.1)',
-                    padding: '2px 8px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid rgba(248, 81, 73, 0.2)',
-                  }}
-                >
-                  🏷 {tagsOnCommit[0]}
-                </span>
-                <span style={{ color: 'var(--text-secondary)' }}>from {deleteTagRemote}</span>
-              </div>
-            ) : (
-              <input
-                type="text"
-                value={selectedRemoteDeleteTag}
-                onChange={(e) => setSelectedRemoteDeleteTag(e.target.value)}
-                placeholder="Remote tag name to delete"
-                style={{
-                  padding: '6px 10px',
-                  background: 'var(--bg-tertiary)',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-primary)',
-                  fontSize: '12px',
-                  outline: 'none',
-                }}
-              />
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Buttons */}
       <div className="action-preview-buttons">
         <button
           className="action-preview-btn action-preview-btn-cancel"
@@ -858,55 +519,10 @@ function ActionPreviewPanelComponent({
           className={`action-preview-btn action-preview-btn-proceed ${
             action.isDangerous || isDeleteTagAction || isDeleteRemoteTagAction || (isCommitAction && pushStatus?.isRemoteUpdated) || mergeHasConflicts ? 'danger' : ''
           } ${isProceedDisabled ? 'disabled' : ''}`}
-          onClick={() => {
-            if (!isProceedDisabled) {
-              onProceed(
-                isMergeOnly
-                  ? { mergeStrategy, mergeMessage }
-                  : isRebaseOnly
-                  ? { autostash, rebaseMerges }
-                  : isTrackingBranchAction
-                  ? { branchName: trackingBranchName.trim(), switch: switchAfterCreate }
-                  : isCreateTagAction
-                  ? { tagName: tagName.trim(), tagMessage: tagMessage.trim() || undefined }
-                  : isPushTagAction
-                  ? {
-                      tagName: pushAllTags ? tagsOnCommit.join(', ') : selectedPushTag.trim(),
-                      remote: pushTagRemote,
-                      allTags: pushAllTags ? tagsOnCommit : undefined,
-                    }
-                  : isDeleteTagAction
-                  ? { tagName: selectedDeleteTag.trim() }
-                  : isDeleteRemoteTagAction
-                  ? { tagName: selectedRemoteDeleteTag.trim(), remote: deleteTagRemote }
-                  : isPushAction
-                  ? {
-                      branch: (nodeDetails.kind === 'branch' ? nodeDetails.label : currentBranch) || currentBranch,
-                      setUpstream: pushStatus?.status === 'new-branch' || !pushStatus?.remoteBranch,
-                      pushMode,
-                    }
-                  : undefined
-              );
-            }
-          }}
+          onClick={() => onProceed(options)}
           disabled={isProceedDisabled}
           aria-disabled={isProceedDisabled}
-          title={
-            isMergeAction && isCheckingMerge ? 'Checking mergeability...' :
-            mergeHasConflicts ? 'Merge will produce conflicts. Click to merge and open conflict resolution editor.' :
-            isMergeAction && mergeability && !mergeability.canMerge ? 'Cannot merge' :
-            isPushAction && isCheckingPush ? 'Checking remote repository...' :
-            isPushAction && pushStatus && pushStatus.isRemoteUpdated && pushMode !== 'force' && pushMode !== 'force-with-lease' ? 'Cannot push: remote has new changes. Pull or rebase first.' :
-            isCommitAction && isCheckingPush ? 'Checking remote repository...' :
-            isCommitAction && pushStatus && pushStatus.isRemoteUpdated && !allowDivergeCommit ? 'Remote has new changes. Pull or rebase first, or check "Commit anyway".' :
-            isTrackingBranchAction && !trackingBranchName.trim() ? 'Branch name cannot be empty' :
-            isTrackingBranchAction && isBranchNameTaken ? 'A local branch with this name already exists' :
-            isCreateTagAction && !tagName.trim() ? 'Tag name cannot be empty' :
-            isPushTagAction && !pushAllTags && !selectedPushTag.trim() ? 'Please select or enter a tag to push' :
-            isDeleteTagAction && !selectedDeleteTag.trim() ? 'Please select a tag to delete' :
-            isDeleteRemoteTagAction && !selectedRemoteDeleteTag.trim() ? 'Please select a tag to delete from remote' :
-            undefined
-          }
+          title={disabledReason ?? (mergeHasConflicts ? 'Merge will produce conflicts. Click to merge and open conflict resolution editor.' : undefined)}
         >
           {isCommitAction
             ? pushStatus?.isRemoteUpdated
@@ -930,406 +546,6 @@ function ActionPreviewPanelComponent({
       </motion.div>
     </motion.div>
   );
-}
-
-interface ImpactLine {
-  icon: string;
-  text: string;
-}
-
-function getGraphImpact(
-  kind: EdgeKind,
-  details: NodeDetails,
-  shortHead: string,
-  currentBranch: string | null,
-  targetShort: string,
-  extraName?: string,
-  shouldSwitch?: boolean,
-  tagOptions?: {
-    squash?: boolean;
-    tagName?: string;
-    pushTag?: string;
-    pushRemote?: string;
-    deleteTag?: string;
-    deleteRemoteTag?: string;
-    deleteRemote?: string;
-    isNewBranch?: boolean;
-  }
-): ImpactLine[] {
-  const branchDisplay = currentBranch ?? `detached at ${shortHead}`;
-
-  switch (kind) {
-    case 'create-tracking-branch': {
-      const name = extraName || details.label.replace(/^[^/]+\//, '');
-      return [
-        { icon: '⎇', text: `A new local branch "${name}" will be created tracking ${details.label}` },
-        { icon: '●', text: `Upstream will be set to ${details.label} for push/pull synchronization` },
-        { icon: shouldSwitch ? '→' : '●', text: shouldSwitch ? `HEAD will switch to "${name}"` : `Current branch (${branchDisplay}) remains checked out` },
-      ];
-    }
-    case 'switch':
-      return [
-        { icon: '→', text: `HEAD will move from ${branchDisplay} to ${details.label}` },
-        { icon: '📂', text: 'Working directory files will be updated to match' },
-      ];
-
-    case 'branch':
-      return [
-        { icon: '⎇', text: `A new branch will be created at commit ${targetShort}` },
-        { icon: '●', text: 'No changes to your current working directory' },
-      ];
-
-    case 'merge':
-      return [
-        { icon: '⤵', text: `${details.label} will be merged into ${branchDisplay}` },
-        { icon: '●', text: tagOptions?.squash ? 'One single-parent commit will be created. The source branch stays unchanged.' : 'Git will fast-forward or create a merge commit according to the strategy.' },
-        { icon: '📂', text: 'Working directory may have conflicts to resolve' },
-      ];
-
-    case 'rebase':
-      return [
-        { icon: '⤴', text: `Current branch will be replayed on top of ${details.label}` },
-        { icon: '●', text: 'Commit hashes will change (history rewrite)' },
-        { icon: '⚠', text: 'Force push may be needed if already pushed' },
-      ];
-
-    case 'rebase-interactive':
-      return [
-        { icon: '⚙', text: `Interactive rebase session replaying commits onto ${details.label}` },
-        { icon: '●', text: 'You can reorder, squash, edit, reword, or drop individual commits' },
-        { icon: '⚠', text: 'Commit hashes will change (history rewrite)' },
-      ];
-
-    case 'cherry-pick':
-      return [
-        { icon: '🍒', text: `Commit ${targetShort} will be copied onto ${branchDisplay}` },
-        { icon: '●', text: 'A new commit with the same changes will be created' },
-      ];
-
-    case 'revert':
-      return [
-        { icon: '↩', text: `Changes from ${targetShort} will be undone` },
-        { icon: '●', text: 'A new revert commit will be created on the current branch' },
-      ];
-
-    case 'reset':
-      return [
-        { icon: '⟲', text: `HEAD will move back to ${targetShort}` },
-        { icon: '🗑', text: 'All commits after this point become unreachable' },
-        { icon: '⚠', text: 'Working directory changes will be LOST (hard reset)' },
-      ];
-
-    case 'reset-soft':
-      return [
-        { icon: '⟲', text: `HEAD will move back to ${targetShort}` },
-        { icon: '📋', text: 'All changes will remain staged (ready to commit)' },
-      ];
-
-    case 'reset-mixed':
-      return [
-        { icon: '⟲', text: `HEAD will move back to ${targetShort}` },
-        { icon: '📂', text: 'All changes will be unstaged but preserved in working directory' },
-      ];
-
-    case 'delete-branch':
-      return [
-        { icon: '✕', text: `Branch ${details.label} will be deleted` },
-        { icon: '●', text: 'Commits unique to this branch may become unreachable' },
-      ];
-
-    case 'create-tag': {
-      const name = tagOptions?.tagName ? ` "${tagOptions.tagName}"` : '';
-      return [
-        { icon: '🏷', text: `Tag${name} will be created at commit ${targetShort}` },
-        { icon: '●', text: 'Tags are permanent markers in the history' },
-      ];
-    }
-
-    case 'push-tag': {
-      const tagText = tagOptions?.pushTag === 'all' ? 'All tags on this commit' : `Tag "${tagOptions?.pushTag || '<tag>'}"`;
-      const remote = tagOptions?.pushRemote || 'origin';
-      return [
-        { icon: '↑', text: `${tagText} will be pushed to remote (${remote})` },
-        { icon: '☁', text: 'Remote repository will be updated with the tag' },
-      ];
-    }
-
-    case 'delete-tag': {
-      const tagText = tagOptions?.deleteTag ? ` "${tagOptions.deleteTag}"` : '';
-      return [
-        { icon: '✕', text: `Local tag${tagText} will be deleted` },
-        { icon: '●', text: 'Commits in history remain unaffected' },
-      ];
-    }
-
-    case 'delete-remote-tag': {
-      const tagText = tagOptions?.deleteRemoteTag ? ` "${tagOptions.deleteRemoteTag}"` : '';
-      const remote = tagOptions?.deleteRemote || 'origin';
-      return [
-        { icon: '✕', text: `Tag${tagText} will be deleted from remote (${remote})` },
-        { icon: '☁', text: 'Remote repository will no longer reference this tag' },
-      ];
-    }
-
-    case 'push':
-      return [
-        { icon: '↑', text: `Local commits will be pushed to the remote` },
-        {
-          icon: '☁',
-          text: tagOptions?.isNewBranch
-            ? 'Remote branch will be published and configured as upstream'
-            : 'Remote branch will be updated to match local',
-        },
-      ];
-
-    case 'fetch':
-      return [
-        { icon: '↓', text: 'Latest changes will be downloaded from remote' },
-        { icon: '●', text: 'No changes to your local branches or working directory' },
-      ];
-
-    case 'stash':
-      return [
-        { icon: '📦', text: 'Your uncommitted changes will be saved temporarily' },
-        { icon: '📂', text: 'Working directory will be cleaned to match HEAD' },
-      ];
-
-    case 'apply-stash':
-    case 'pop-stash':
-      return [
-        { icon: '📤', text: 'Stashed changes will be restored to working directory' },
-        { icon: kind === 'pop-stash' ? '🗑' : '●', text: kind === 'pop-stash' ? 'The stash entry will be removed' : 'The stash entry will be kept' },
-      ];
-
-    case 'commit':
-      return [
-        { icon: '✓', text: 'A new commit will be created from staged changes' },
-        { icon: '●', text: `It will become the new HEAD on ${branchDisplay}` },
-      ];
-
-    case 'delete-commit':
-      return [
-        { icon: '✕', text: `Commit ${targetShort} will be removed from history` },
-        { icon: '●', text: 'Subsequent commits will be rebased' },
-        { icon: '⚠', text: 'Force push may be needed if already pushed' },
-      ];
-
-    case 'reword':
-      return [
-        { icon: '✏️', text: `The message of commit ${targetShort} will be rewritten` },
-        { icon: '●', text: 'Commit hash will change (history rewrite)' },
-        { icon: '⚠', text: 'Force push may be needed if already pushed' },
-      ];
-
-    case 'rebase-continue':
-      return [
-        { icon: '►', text: 'Staged resolutions will be committed and next rebase step executed' },
-        { icon: '●', text: 'Rebase will continue until all steps are complete or another conflict arises' },
-      ];
-
-    case 'rebase-skip':
-      return [
-        { icon: '»', text: 'The patch for the current commit will be skipped and omitted from history' },
-        { icon: '●', text: 'Rebase sequence will proceed directly to the next commit' },
-      ];
-
-    case 'rebase-abort':
-      return [
-        { icon: '✕', text: 'The in-progress rebase operation will be aborted' },
-        { icon: '⟲', text: 'Working tree and branch HEAD will be restored to pre-rebase state' },
-      ];
-
-    default:
-      return [
-        { icon: '⚡', text: `${kind} will be executed on ${details.label}` },
-      ];
-  }
-}
-
-/**
- * Returns the exact git commands that will be executed for a given action.
- */
-function getGitCommands(
-  kind: EdgeKind,
-  details: NodeDetails,
-  currentBranch: string | null,
-  headHash: string,
-  mergeStrategy?: 'ff' | 'no-ff' | 'ff-only' | 'squash',
-  pushMode?: string,
-  mergeMessage?: string,
-  actionArgs?: any
-): string[] {
-  const shortHash = details.hash?.substring(0, 7) ?? details.label;
-  const label = details.label;
-  // For actions that accept either a branch name or a commit hash,
-  // use the branch name if the node is a branch, otherwise use the hash.
-  const isBranch = details.kind === 'branch' || details.kind === 'remote-branch';
-  const ref = isBranch ? label : shortHash;
-
-  switch (kind) {
-    case 'switch':
-      // Branches use `git switch`, commits use `git switch --detach`
-      return isBranch
-        ? [`git switch ${ref}`]
-        : [`git switch --detach ${ref}`];
-
-    case 'branch':
-      return [`git branch <name> ${shortHash}`];
-
-    case 'create-tracking-branch': {
-      const localName = actionArgs?.branchName || label.replace(/^[^/]+\//, '');
-      const shouldSwitch = actionArgs?.switch !== false;
-      return shouldSwitch
-        ? [`git switch -c ${localName} --track ${label}`]
-        : [`git branch --track ${localName} ${label}`];
-    }
-
-    case 'delete-branch':
-      return [`git branch -D ${label}`];
-
-    case 'delete-remote-branch': {
-      const parts = label.split('/');
-      const remote = parts[0];
-      const branch = parts.slice(1).join('/');
-      return [`git push ${remote} --delete ${branch}`];
-    }
-
-    case 'merge': {
-      if (mergeStrategy === 'squash') {
-        const message = mergeMessage?.trim() || 'Squash merge ' + (isBranch ? label : details.hash || ref);
-        return ['git merge --squash -- ' + ref, 'git commit -m ' + JSON.stringify(message)];
-      }
-      const strategyFlag =
-        mergeStrategy === 'no-ff' ? ' --no-ff' :
-        mergeStrategy === 'ff-only' ? ' --ff-only' : '';
-      const msgFlag = mergeMessage?.trim() ? ` -m "${mergeMessage.trim().replace(/"/g, '\\"')}"` : '';
-      return [`git merge${strategyFlag}${msgFlag} ${ref}`];
-    }
-
-    case 'rebase': {
-      const flags: string[] = [];
-      if (actionArgs?.autostash) flags.push('--autostash');
-      if (actionArgs?.rebaseMerges) flags.push('--rebase-merges');
-      const flagStr = flags.length > 0 ? ` ${flags.join(' ')}` : '';
-      return [`git rebase${flagStr} ${ref}`];
-    }
-
-    case 'rebase-interactive': {
-      const flags: string[] = [];
-      if (actionArgs?.autostash) flags.push('--autostash');
-      if (actionArgs?.rebaseMerges) flags.push('--rebase-merges');
-      const flagStr = flags.length > 0 ? ` ${flags.join(' ')}` : '';
-      return [`git rebase -i${flagStr} ${ref}`];
-    }
-
-    case 'rebase-continue':
-      return ['git rebase --continue'];
-
-    case 'rebase-skip':
-      return ['git rebase --skip'];
-
-    case 'rebase-abort':
-      return ['git rebase --abort'];
-
-    case 'cherry-pick':
-      return [`git cherry-pick ${shortHash}`];
-
-    case 'revert':
-      return [`git revert ${shortHash}`];
-
-    case 'reset':
-      return [`git reset --hard ${shortHash}`];
-
-    case 'reset-soft':
-      return [`git reset --soft ${shortHash}`];
-
-    case 'reset-mixed':
-      return [`git reset --mixed ${shortHash}`];
-
-    case 'create-tag': {
-      const name = actionArgs?.tagName || '<name>';
-      const msg = actionArgs?.tagMessage;
-      if (msg) {
-        return [`git tag -a ${name} -m "${msg.replace(/"/g, '\\"')}" ${shortHash}`];
-      }
-      return [`git tag ${name} ${shortHash}`];
-    }
-
-    case 'push-tag': {
-      const remote = actionArgs?.remote || 'origin';
-      if (actionArgs?.allTags && Array.isArray(actionArgs.allTags) && actionArgs.allTags.length > 0) {
-        return [`git push ${remote} ${actionArgs.allTags.join(' ')}`];
-      }
-      const tag = actionArgs?.tagName || '<tag>';
-      return [`git push ${remote} ${tag}`];
-    }
-
-    case 'delete-tag': {
-      const tag = actionArgs?.tagName || '<tag>';
-      return [`git tag -d ${tag}`];
-    }
-
-    case 'delete-remote-tag': {
-      const remote = actionArgs?.remote || 'origin';
-      const tag = actionArgs?.tagName || '<tag>';
-      return [`git push ${remote} --delete ${tag}`];
-    }
-
-    case 'commit': {
-      const msg = actionArgs?.message ? actionArgs.message.replace(/"/g, '\\"') : '<message>';
-      const date = actionArgs?.date;
-      if (date) {
-        return [`git commit --date="${date}" -m "${msg}"`];
-      }
-      return [`git commit -m "${msg}"`];
-    }
-
-    case 'stash':
-      return [`git stash push -m "<message>"`];
-
-    case 'apply-stash':
-      return [`git stash apply stash@{${(details as any).stashIndex ?? 0}}`];
-
-    case 'pop-stash':
-      return [`git stash pop stash@{${(details as any).stashIndex ?? 0}}`];
-
-    case 'stash-drop':
-      return [`git stash drop stash@{${(details as any).stashIndex ?? 0}}`];
-
-    case 'push': {
-      const pushFlag = pushMode === 'force' ? ' --force' : pushMode === 'force-with-lease' ? ' --force-with-lease' : '';
-      const targetBranch = actionArgs?.branch || (isBranch ? label : currentBranch) || currentBranch;
-      const remote = actionArgs?.remote || 'origin';
-      const setUpstream = actionArgs?.setUpstream ? ' --set-upstream' : '';
-      return targetBranch
-        ? [`git push${setUpstream} ${remote} ${targetBranch}${pushFlag}`]
-        : [`git push${pushFlag}`];
-    }
-
-    case 'fetch':
-      return [`git fetch --all`];
-
-    case 'delete-commit':
-      return [
-        `git rebase --onto ${shortHash}^ ${shortHash}`,
-      ];
-
-    case 'reword':
-      // HEAD commit: simple amend; non-HEAD: interactive rebase
-      if (details.hash && details.hash === headHash) {
-        return [
-          `git commit --amend -m "<new message>"`,
-        ];
-      }
-      return [
-        `GIT_SEQUENCE_EDITOR="sed -i 's/^pick ${shortHash}/reword ${shortHash}/'" git rebase -i ${shortHash}^`,
-        `git commit --amend -m "<new message>"`,
-        `git rebase --continue`,
-      ];
-
-    default:
-      return [`git ${kind} ${ref}`];
-  }
 }
 
 export const ActionPreviewPanel = React.memo(ActionPreviewPanelComponent);

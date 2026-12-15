@@ -1,10 +1,11 @@
 import type { ToolArgs } from './types.js';
 
-export const TOOL_DEFINITIONS = [
+const specs = [
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'switch',
+      name: 'switch' as const,
       description: 'Switch to a different branch or detach HEAD at a commit. Uses modern git switch instead of checkout.',
       parameters: {
         type: 'object',
@@ -17,9 +18,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'create_branch',
+      name: 'create_branch' as const,
       description: 'Create a new branch, optionally at a specific commit.',
       parameters: {
         type: 'object',
@@ -33,9 +35,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'delete_branch',
+      name: 'delete_branch' as const,
       description: 'Delete a branch. Warning: this permanently removes the branch reference.',
       parameters: {
         type: 'object',
@@ -49,9 +52,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'merge',
+      name: 'merge' as const,
       description: 'Merge a branch or commit into the current branch.',
       parameters: {
         type: 'object',
@@ -64,9 +68,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'rebase',
+      name: 'rebase' as const,
       description: 'Rebase the current branch onto another branch or commit.',
       parameters: {
         type: 'object',
@@ -79,9 +84,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'cherry_pick',
+      name: 'cherry_pick' as const,
       description: 'Apply changes from a specific commit onto the current branch.',
       parameters: {
         type: 'object',
@@ -94,9 +100,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'revert',
+      name: 'revert' as const,
       description: 'Create a new commit that undoes the changes of a specific commit.',
       parameters: {
         type: 'object',
@@ -109,9 +116,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'reset',
+      name: 'reset' as const,
       description: 'Reset the current branch to a specific commit. WARNING: hard reset will discard all uncommitted changes.',
       parameters: {
         type: 'object',
@@ -125,9 +133,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'create_tag',
+      name: 'create_tag' as const,
       description: 'Create a tag at a specific commit.',
       parameters: {
         type: 'object',
@@ -142,9 +151,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'delete_tag',
+      name: 'delete_tag' as const,
       description: 'Delete a tag.',
       parameters: {
         type: 'object',
@@ -157,9 +167,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'delete_commit',
+      name: 'delete_commit' as const,
       description: 'Delete a commit from the history of the current branch.',
       parameters: {
         type: 'object',
@@ -172,9 +183,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'push',
+      name: 'push' as const,
       description: 'Push local commits to the remote repository.',
       parameters: {
         type: 'object',
@@ -187,9 +199,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'fetch_remote',
+      name: 'fetch_remote' as const,
       description: 'Fetch updates from the remote repository without merging.',
       parameters: {
         type: 'object',
@@ -202,9 +215,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'commit',
+      name: 'commit' as const,
       description: 'Create a commit with currently staged files only. Use stage_files explicitly before committing; this tool never stages files.',
       parameters: {
         type: 'object',
@@ -217,9 +231,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'stage_files',
+      name: 'stage_files' as const,
       description: 'Stage specific files or all files for commit.',
       parameters: {
         type: 'object',
@@ -232,9 +247,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'unstage_files',
+      name: 'unstage_files' as const,
       description: 'Unstage specific files or all files.',
       parameters: {
         type: 'object',
@@ -247,9 +263,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'discard_changes',
+      name: 'discard_changes' as const,
       description: 'Discard all uncommitted changes to a specific file. WARNING: this cannot be undone.',
       parameters: {
         type: 'object',
@@ -262,9 +279,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'write' as const,
     type: 'function' as const,
     function: {
-      name: 'create_stash',
+      name: 'create_stash' as const,
       description: 'Stash the current working directory changes.',
       parameters: {
         type: 'object',
@@ -277,9 +295,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'read' as const,
     type: 'function' as const,
     function: {
-      name: 'get_status',
+      name: 'get_status' as const,
       description: 'Get the current working directory status (staged, modified, untracked files). Use this to inspect the repo state before suggesting actions.',
       parameters: {
         type: 'object',
@@ -291,9 +310,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'read' as const,
     type: 'function' as const,
     function: {
-      name: 'get_log',
+      name: 'get_log' as const,
       description: 'Get recent commit history. Use this to look up commit hashes, inspect history, or find specific commits.',
       parameters: {
         type: 'object',
@@ -306,9 +326,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'read' as const,
     type: 'function' as const,
     function: {
-      name: 'get_diff',
+      name: 'get_diff' as const,
       description: 'Get the diff statistics for a specific commit showing which files changed and how many lines were added/removed.',
       parameters: {
         type: 'object',
@@ -321,9 +342,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'purge_file_from_history',
+      name: 'purge_file_from_history' as const,
       description: 'Permanently remove a file/folder from the ENTIRE Git history. This rewrites all commits using filter-branch so the file/folder never existed. Use when a sensitive file (.env, secrets, credentials, API keys) or folder was accidentally committed. WARNING: This rewrites history. Set force_push to true to automatically sync with the remote. CRITICAL: After this tool runs, do NOT reset, merge, pull, or fetch from origin — that would undo the purge.',
       parameters: {
         type: 'object',
@@ -337,9 +359,10 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    policy: 'dangerous' as const,
     type: 'function' as const,
     function: {
-      name: 'reword_commit',
+      name: 'reword_commit' as const,
       description: 'Change the commit message of an existing commit. Works for HEAD commits (via amend) and older commits (via interactive rebase). WARNING: This rewrites history.',
       parameters: {
         type: 'object',
@@ -353,6 +376,7 @@ export const TOOL_DEFINITIONS = [
     },
   },
   ...(['apply_stash', 'pop_stash', 'drop_stash'] as const).map(name => ({
+    policy: name === 'drop_stash' ? 'dangerous' as const : 'write' as const,
     type: 'function' as const,
     function: {
       name,
@@ -370,11 +394,14 @@ export const TOOL_DEFINITIONS = [
 ];
 
 
-export const READ_ONLY_TOOLS = new Set(['get_status', 'get_log', 'get_diff']);
-export const DANGEROUS_TOOLS = new Set([
-  'reset', 'delete_branch', 'delete_tag', 'delete_commit', 'reword_commit',
-  'discard_changes', 'purge_file_from_history', 'rebase', 'push', 'drop_stash',
-]);
+export type ToolName = (typeof specs)[number]['function']['name'];
+export const TOOL_DEFINITIONS = specs.map(({ type, function: definition }) => ({ type, function: definition }));
+
+export function toolSpec(name: string) {
+  const spec = specs.find(tool => tool.function.name === name);
+  if (!spec) throw new Error('Unknown tool: ' + name);
+  return spec;
+}
 
 interface Schema {
   type: string;
@@ -387,8 +414,7 @@ interface Schema {
 }
 
 export function validateTool(name: string, input: unknown): ToolArgs {
-  const definition = TOOL_DEFINITIONS.find(tool => tool.function.name === name);
-  if (!definition) throw new Error('Unknown tool: ' + name);
+  const definition = toolSpec(name);
   const schema = definition.function.parameters as unknown as Schema;
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Tool arguments must be an object.');
   const args = input as ToolArgs;

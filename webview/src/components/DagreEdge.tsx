@@ -51,7 +51,6 @@ export function DagreEdge({
   if (points && points.length > 0) {
     path = getRoundedPath(points);
   } else {
-    // Fallback if no points provided
     path = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
   }
 

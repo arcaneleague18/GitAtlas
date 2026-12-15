@@ -1,13 +1,3 @@
-/**
- * Action Engine — computes valid state transitions for any node.
- *
- * This is the state machine logic: given a node in the graph,
- * what Git operations are available, which are disabled (with reasons)?
- *
- * Actions are computed DYNAMICALLY based on the node's kind, its
- * relationship to HEAD, the current branch, repo state, and graph topology.
- */
-
 import type {
   GraphNode,
   RepositoryGraph,
@@ -15,13 +5,6 @@ import type {
   CommitNodeData,
 } from './types.js';
 
-/**
- * Get the list of valid actions for a given node in the graph.
- *
- * @param nodeId - The ID of the node to get actions for.
- * @param graph - The current repository graph.
- * @returns Array of ValidAction objects describing what's possible.
- */
 export function getValidActions(
   nodeId: string,
   graph: RepositoryGraph
@@ -37,27 +20,57 @@ export function getValidActions(
     case 'remote-branch':
       return getRemoteBranchActions(node, graph);
     case 'tag':
-      return getTagActions(node, graph);
+      return getTagActions(node);
     case 'stash':
-      return getStashActions(node, graph);
+      return getStashActions();
     case 'working-directory':
-      return getWorkingDirectoryActions(node, graph);
-    case 'index':
-      return getIndexActions(node, graph);
-    case 'detached-head':
-      return getDetachedHeadActions(node, graph);
-    case 'merge-state':
-      return getMergeStateActions(node, graph);
+      return getWorkingDirectoryActions(graph);
     case 'rebase-state':
-      return getRebaseStateActions(node, graph);
-    case 'cherry-pick-state':
-      return getCherryPickStateActions(node, graph);
+      return getRebaseStateActions(graph);
     default:
       return [];
   }
 }
 
-// ── Commit Actions ─────────────────────────────────────────────
+function operationInProgress(graph: RepositoryGraph): boolean {
+  return graph.state === 'merging' || graph.state === 'rebasing' || graph.state === 'cherry-picking';
+}
+
+function isProtectedBranch(name: string): boolean {
+  return name === 'main' || name === 'master';
+}
+
+function availability(reason?: string) {
+  return { enabled: !reason, disabledReason: reason };
+}
+
+function integrationActions(node: GraphNode, graph: RepositoryGraph): ValidAction[] {
+  const isCommit = node.kind === 'commit';
+  const current = isCommit ? node.isHead : node.isCurrentBranch;
+  const destination = graph.currentBranch || 'HEAD';
+  const target = isCommit ? 'this commit' : node.label;
+  const rebaseLabel = isCommit ? 'onto Here' : node.kind === 'remote-branch' ? 'onto Remote' : 'Current onto This';
+  const blocked = operationInProgress(graph) ? 'Resolve current operation first' : undefined;
+  const reason = current ? (isCommit ? 'Cannot rebase onto the current commit' : 'Cannot rebase a branch onto itself') : undefined;
+  const actions: ValidAction[] = [];
+  if (!isCommit) {
+    const mergeReason = current ? 'Cannot merge a branch into itself' : undefined;
+    actions.push({
+      kind: 'merge', label: 'Merge into Current',
+      description: mergeReason ?? `Merge ${target} into ${destination}`,
+      ...availability(mergeReason ?? blocked), isDangerous: false,
+    });
+  }
+  for (const interactive of [false, true]) {
+    actions.push({
+      kind: interactive ? 'rebase-interactive' : 'rebase',
+      label: (interactive ? 'Interactive Rebase ' : 'Rebase ') + rebaseLabel,
+      description: reason ?? (interactive ? 'Interactively rebase ' : 'Rebase ') + destination + ' onto ' + target,
+      ...availability(reason ?? blocked), isDangerous: true,
+    });
+  }
+  return actions;
+}
 
 function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[] {
   const data = node.data as CommitNodeData;
@@ -67,11 +80,8 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
   const isOnCurrentBranch = node.isCurrentBranch;
   const hasTags = data.tags.length > 0;
   const isMergeCommit = data.parentHashes.length > 1;
-  const isInSpecialState = graph.state === 'merging' || graph.state === 'rebasing' || graph.state === 'cherry-picking';
+  const isInSpecialState = operationInProgress(graph);
 
-  // ── Navigation ──
-
-  // Switch — always available unless already HEAD
   actions.push({
     kind: 'switch',
     label: 'Switch',
@@ -83,9 +93,6 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     isDangerous: false,
   });
 
-  // ── Branching ──
-
-  // Create Branch — always available
   actions.push({
     kind: 'branch',
     label: 'Create Branch',
@@ -94,7 +101,6 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     isDangerous: false,
   });
 
-  // Tag / Create Tag
   actions.push({
     kind: 'create-tag',
     label: hasTags ? 'Tag' : 'Create Tag',
@@ -103,12 +109,9 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
       : 'Tag this commit with a name',
     enabled: true,
     isDangerous: false,
-    args: hasTags ? { hasTags: true, tags: [...data.tags] } : { hasTags: false, tags: [] },
+    args: { tags: data.tags },
   });
 
-  // ── Integration ──
-
-  // Cherry Pick — available if NOT on the current branch (cherry-picking from current branch is pointless)
   actions.push({
     kind: 'cherry-pick',
     label: 'Cherry Pick',
@@ -128,33 +131,19 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     isDangerous: false,
   });
 
-  // Merge — available when commit has branches that are not the current branch,
-  // or when the commit is not on the current branch (allows merging by hash)
-  const mergableBranches = data.branches.filter(
-    (b) => b !== graph.currentBranch && !b.includes('/')
+  const otherBranches = data.branches.filter(name =>
+    name !== graph.currentBranch && graph.nodes.get('branch:' + name)?.kind === 'branch'
   );
-  if (mergableBranches.length > 0) {
+  if (otherBranches.length || (!isHead && !isOnCurrentBranch)) {
     actions.push({
       kind: 'merge',
       label: `Merge into ${graph.currentBranch || 'HEAD'}`,
-      description: `Merge ${mergableBranches[0]} into your current branch`,
-      enabled: !isInSpecialState,
-      disabledReason: isInSpecialState ? 'Resolve current operation first' : undefined,
-      isDangerous: false,
-    });
-  } else if (!isHead && !isOnCurrentBranch) {
-    // Commit is not a branch tip but is on a different branch — still offer merge by hash
-    actions.push({
-      kind: 'merge',
-      label: `Merge into ${graph.currentBranch || 'HEAD'}`,
-      description: `Merge this commit into your current branch`,
-      enabled: !isInSpecialState,
-      disabledReason: isInSpecialState ? 'Resolve current operation first' : undefined,
+      description: `Merge ${otherBranches[0] ?? 'this commit'} into your current branch`,
+      ...availability(isInSpecialState ? 'Resolve current operation first' : undefined),
       isDangerous: false,
     });
   }
 
-  // Revert — creates a new commit that undoes this one. Available unless HEAD or in special state.
   actions.push({
     kind: 'revert',
     label: 'Revert',
@@ -166,97 +155,26 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     isDangerous: false,
   });
 
-  // Rebase — available when not HEAD and not in special state
-  actions.push({
-    kind: 'rebase',
-    label: 'Rebase onto Here',
-    description: isHead
-      ? 'Cannot rebase onto the current commit'
-      : `Rebase ${graph.currentBranch || 'HEAD'} onto this commit`,
-    enabled: !isHead && !isInSpecialState,
-    disabledReason: isHead
-      ? 'Cannot rebase onto the current commit'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: true,
-  });
+  actions.push(...integrationActions(node, graph));
 
-  // Interactive Rebase — available when not HEAD and not in special state
-  actions.push({
-    kind: 'rebase-interactive',
-    label: 'Interactive Rebase onto Here',
-    description: isHead
-      ? 'Cannot rebase onto the current commit'
-      : `Interactively rebase ${graph.currentBranch || 'HEAD'} onto this commit`,
-    enabled: !isHead && !isInSpecialState,
-    disabledReason: isHead
-      ? 'Cannot rebase onto the current commit'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: true,
-  });
+  const resetReason = isHead ? 'HEAD is already at this commit'
+    : isInSpecialState ? 'Resolve current operation first' : undefined;
+  for (const [kind, label, description] of [
+    ['reset-soft', 'Reset (Soft)', 'Move branch pointer here, keep all changes staged'],
+    ['reset-mixed', 'Reset (Mixed)', 'Move branch pointer here, keep changes as unstaged modifications'],
+    ['reset', 'Reset (Hard)', '⚠️ Move branch pointer here and discard ALL uncommitted changes'],
+  ] as const) {
+    actions.push({
+      kind, label, description: isHead ? 'HEAD is already here' : description,
+      ...availability(resetReason), isDangerous: kind === 'reset',
+    });
+  }
 
-  // ── Reset — offer all three modes ──
-
-  // Reset --soft — keeps changes staged
-  actions.push({
-    kind: 'reset-soft',
-    label: 'Reset (Soft)',
-    description: isHead
-      ? 'HEAD is already here'
-      : 'Move branch pointer here, keep all changes staged',
-    enabled: !isHead && !isInSpecialState,
-    disabledReason: isHead
-      ? 'HEAD is already at this commit'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: false,
-  });
-
-  // Reset --mixed — keeps changes unstaged
-  actions.push({
-    kind: 'reset-mixed',
-    label: 'Reset (Mixed)',
-    description: isHead
-      ? 'HEAD is already here'
-      : 'Move branch pointer here, keep changes as unstaged modifications',
-    enabled: !isHead && !isInSpecialState,
-    disabledReason: isHead
-      ? 'HEAD is already at this commit'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: false,
-  });
-
-  // Reset --hard — discards everything
-  actions.push({
-    kind: 'reset',
-    label: 'Reset (Hard)',
-    description: isHead
-      ? 'HEAD is already here'
-      : '⚠️ Move branch pointer here and discard ALL uncommitted changes',
-    enabled: !isHead && !isInSpecialState,
-    disabledReason: isHead
-      ? 'HEAD is already at this commit'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: true,
-  });
-
-  // ── Branch operations at this commit ──
-
-  // If this commit has local branches, offer to delete each one
-  const deletableBranches = data.branches.filter(
-    (b) => b !== graph.currentBranch && !b.includes('/') && b !== 'main' && b !== 'master'
-  );
+  const deletableBranches = otherBranches.filter(name => !isProtectedBranch(name));
   for (const branch of deletableBranches) {
     actions.push({
       kind: 'delete-branch',
+      args: { branchName: branch },
       label: `Delete Branch "${branch}"`,
       description: `Delete the local branch "${branch}"`,
       enabled: true,
@@ -264,9 +182,6 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     });
   }
 
-  // If this commit has branches with an upstream, offer push
-  // (Previously evaluated pushableBranches here, removed as it was unused)
-  // Also offer push for current branch at HEAD
   if (isHead && graph.currentBranch) {
     actions.push({
       kind: 'push',
@@ -279,7 +194,6 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     });
   }
 
-  // ── Delete Commit ──
   actions.push(data.isOrphaned ? {
     kind: 'delete-commit',
     label: 'Delete Lost Commit',
@@ -304,12 +218,10 @@ function getCommitActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
   return actions;
 }
 
-// ── Branch Actions ─────────────────────────────────────────────
-
 function getBranchActions(node: GraphNode, graph: RepositoryGraph): ValidAction[] {
   const actions: ValidAction[] = [];
   const isCurrent = node.isCurrentBranch;
-  const isInSpecialState = graph.state === 'merging' || graph.state === 'rebasing' || graph.state === 'cherry-picking';
+  const isInSpecialState = operationInProgress(graph);
 
   actions.push({
     kind: 'switch',
@@ -320,63 +232,20 @@ function getBranchActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
     isDangerous: false,
   });
 
-  actions.push({
-    kind: 'merge',
-    label: 'Merge into Current',
-    description: isCurrent
-      ? 'Cannot merge a branch into itself'
-      : `Merge ${node.label} into ${graph.currentBranch || 'HEAD'}`,
-    enabled: !isCurrent && !isInSpecialState,
-    disabledReason: isCurrent
-      ? 'Cannot merge a branch into itself'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: false,
-  });
-
-  actions.push({
-    kind: 'rebase',
-    label: 'Rebase Current onto This',
-    description: isCurrent
-      ? 'Cannot rebase a branch onto itself'
-      : `Rebase ${graph.currentBranch || 'HEAD'} onto ${node.label}`,
-    enabled: !isCurrent && !isInSpecialState,
-    disabledReason: isCurrent
-      ? 'Cannot rebase a branch onto itself'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: true,
-  });
-
-  actions.push({
-    kind: 'rebase-interactive',
-    label: 'Interactive Rebase Current onto This',
-    description: isCurrent
-      ? 'Cannot rebase a branch onto itself'
-      : `Interactively rebase ${graph.currentBranch || 'HEAD'} onto ${node.label}`,
-    enabled: !isCurrent && !isInSpecialState,
-    disabledReason: isCurrent
-      ? 'Cannot rebase a branch onto itself'
-      : isInSpecialState
-        ? 'Resolve current operation first'
-        : undefined,
-    isDangerous: true,
-  });
+  actions.push(...integrationActions(node, graph));
 
   actions.push({
     kind: 'delete-branch',
     label: 'Delete Branch',
     description: isCurrent
       ? 'Cannot delete the current branch'
-      : node.label === 'main' || node.label === 'master'
+      : isProtectedBranch(node.label)
         ? 'Cannot delete the main branch'
         : `Delete the local branch "${node.label}"`,
-    enabled: !isCurrent && node.label !== 'main' && node.label !== 'master',
-    disabledReason: isCurrent 
-      ? 'Cannot delete the currently checked out branch' 
-      : node.label === 'main' || node.label === 'master'
+    enabled: !isCurrent && !isProtectedBranch(node.label),
+    disabledReason: isCurrent
+      ? 'Cannot delete the currently checked out branch'
+      : isProtectedBranch(node.label)
         ? 'Cannot delete the main branch'
         : undefined,
     isDangerous: true,
@@ -403,11 +272,9 @@ function getBranchActions(node: GraphNode, graph: RepositoryGraph): ValidAction[
   return actions;
 }
 
-// ── Remote Branch Actions ──────────────────────────────────────
-
 function getRemoteBranchActions(node: GraphNode, graph: RepositoryGraph): ValidAction[] {
   const actions: ValidAction[] = [];
-  const isInSpecialState = graph.state === 'merging' || graph.state === 'rebasing' || graph.state === 'cherry-picking';
+  const protectedBranch = isProtectedBranch(node.label.slice(node.label.lastIndexOf('/') + 1));
 
   actions.push({
     kind: 'switch',
@@ -433,32 +300,7 @@ function getRemoteBranchActions(node: GraphNode, graph: RepositoryGraph): ValidA
     isDangerous: false,
   });
 
-  actions.push({
-    kind: 'merge',
-    label: 'Merge into Current',
-    description: `Merge ${node.label} into ${graph.currentBranch || 'HEAD'}`,
-    enabled: !isInSpecialState,
-    disabledReason: isInSpecialState ? 'Resolve current operation first' : undefined,
-    isDangerous: false,
-  });
-
-  actions.push({
-    kind: 'rebase',
-    label: 'Rebase onto Remote',
-    description: `Rebase ${graph.currentBranch || 'HEAD'} onto ${node.label}`,
-    enabled: !isInSpecialState,
-    disabledReason: isInSpecialState ? 'Resolve current operation first' : undefined,
-    isDangerous: true,
-  });
-
-  actions.push({
-    kind: 'rebase-interactive',
-    label: 'Interactive Rebase onto Remote',
-    description: `Interactively rebase ${graph.currentBranch || 'HEAD'} onto ${node.label}`,
-    enabled: !isInSpecialState,
-    disabledReason: isInSpecialState ? 'Resolve current operation first' : undefined,
-    isDangerous: true,
-  });
+  actions.push(...integrationActions(node, graph));
 
   actions.push({
     kind: 'branch',
@@ -471,11 +313,11 @@ function getRemoteBranchActions(node: GraphNode, graph: RepositoryGraph): ValidA
   actions.push({
     kind: 'delete-remote-branch',
     label: 'Delete Remote Branch',
-    description: node.label.endsWith('/main') || node.label.endsWith('/master')
+    description: protectedBranch
       ? 'Cannot delete the main remote branch'
       : `Delete the remote branch "${node.label}" from the remote server`,
-    enabled: !node.label.endsWith('/main') && !node.label.endsWith('/master'),
-    disabledReason: node.label.endsWith('/main') || node.label.endsWith('/master')
+    enabled: !protectedBranch,
+    disabledReason: protectedBranch
       ? 'Cannot delete the main remote branch'
       : undefined,
     isDangerous: true,
@@ -484,9 +326,7 @@ function getRemoteBranchActions(node: GraphNode, graph: RepositoryGraph): ValidA
   return actions;
 }
 
-// ── Tag Actions ────────────────────────────────────────────────
-
-function getTagActions(node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
+function getTagActions(node: GraphNode): ValidAction[] {
   const tagName = node.label;
   return [
     {
@@ -530,9 +370,7 @@ function getTagActions(node: GraphNode, _graph: RepositoryGraph): ValidAction[] 
   ];
 }
 
-// ── Stash Actions ──────────────────────────────────────────────
-
-function getStashActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
+function getStashActions(): ValidAction[] {
   return [
     {
       kind: 'apply-stash',
@@ -558,43 +396,10 @@ function getStashActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction
   ];
 }
 
-// ── Working Directory Actions ──────────────────────────────────
-
-function getWorkingDirectoryActions(_node: GraphNode, graph: RepositoryGraph): ValidAction[] {
+function getWorkingDirectoryActions(graph: RepositoryGraph): ValidAction[] {
   const actions: ValidAction[] = [];
 
-  if (graph.state === 'rebasing') {
-    const wdNode = graph.nodes.get('working-directory');
-    const hasConflicts = wdNode && wdNode.data.kind === 'working-directory' && wdNode.data.conflicted.length > 0;
-
-    actions.push(
-      {
-        kind: 'rebase-continue',
-        label: 'Continue Rebase',
-        description: hasConflicts
-          ? 'Resolve and stage all conflicted files before continuing'
-          : 'Continue to the next step of the rebase',
-        enabled: !hasConflicts,
-        disabledReason: hasConflicts ? 'Resolve and stage conflicts before continuing' : undefined,
-        isDangerous: false,
-      },
-      {
-        kind: 'rebase-skip',
-        label: 'Skip This Commit',
-        description: 'Skip the current commit and move to the next one',
-        enabled: true,
-        isDangerous: false,
-      },
-      {
-        kind: 'rebase-abort',
-        label: 'Abort Rebase',
-        description: 'Cancel the rebase and restore original branch state',
-        enabled: true,
-        isDangerous: true,
-      }
-    );
-    return actions;
-  }
+  if (graph.state === 'rebasing') return getRebaseStateActions(graph);
 
   actions.push({
     kind: 'stash',
@@ -607,64 +412,7 @@ function getWorkingDirectoryActions(_node: GraphNode, graph: RepositoryGraph): V
   return actions;
 }
 
-// ── Index Actions ──────────────────────────────────────────────
-
-function getIndexActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
-  return [];
-}
-
-// ── Detached Head Actions ──────────────────────────────────────
-
-function getDetachedHeadActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
-  return [
-    {
-      kind: 'branch',
-      label: 'Create Branch',
-      description: 'Create a new branch at the current position to save your work',
-      enabled: true,
-      isDangerous: false,
-    },
-    {
-      kind: 'switch',
-      label: 'Switch to Branch',
-      description: 'Switch to an existing branch',
-      enabled: true,
-      isDangerous: false,
-    },
-    {
-      kind: 'stash',
-      label: 'Stash Changes',
-      description: 'Save your uncommitted changes before switching',
-      enabled: true,
-      isDangerous: false,
-    },
-  ];
-}
-
-// ── Merge State Actions ────────────────────────────────────────
-
-function getMergeStateActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
-  return [
-    {
-      kind: 'commit',
-      label: 'Complete Merge',
-      description: 'Finish the merge by committing resolved changes',
-      enabled: true,
-      isDangerous: false,
-    },
-    {
-      kind: 'reset',
-      label: 'Abort Merge',
-      description: 'Cancel the merge and restore original state',
-      enabled: true,
-      isDangerous: true,
-    },
-  ];
-}
-
-// ── Rebase State Actions ───────────────────────────────────────
-
-function getRebaseStateActions(_node: GraphNode, graph: RepositoryGraph): ValidAction[] {
+function getRebaseStateActions(graph: RepositoryGraph): ValidAction[] {
   const wdNode = graph.nodes.get('working-directory');
   const hasConflicts = wdNode && wdNode.data.kind === 'working-directory' && wdNode.data.conflicted.length > 0;
 
@@ -690,27 +438,6 @@ function getRebaseStateActions(_node: GraphNode, graph: RepositoryGraph): ValidA
       kind: 'rebase-abort',
       label: 'Abort Rebase',
       description: 'Cancel the rebase and restore original branch state',
-      enabled: true,
-      isDangerous: true,
-    },
-  ];
-}
-
-// ── Cherry Pick State Actions ──────────────────────────────────
-
-function getCherryPickStateActions(_node: GraphNode, _graph: RepositoryGraph): ValidAction[] {
-  return [
-    {
-      kind: 'commit',
-      label: 'Continue Cherry Pick',
-      description: 'Continue the cherry pick after resolving conflicts',
-      enabled: true,
-      isDangerous: false,
-    },
-    {
-      kind: 'reset',
-      label: 'Abort Cherry Pick',
-      description: 'Cancel the cherry pick',
       enabled: true,
       isDangerous: true,
     },

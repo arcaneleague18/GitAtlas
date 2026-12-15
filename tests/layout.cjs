@@ -1,25 +1,18 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
-const esbuild = require('esbuild');
 const { patchDagre } = require('../webview/dagre-stack-safe.cjs');
 
 async function loadLayout(patched) {
-  const result = await esbuild.build({
-    entryPoints: ['webview/src/layouts/dagre.ts'], bundle: true, write: false,
-    platform: 'node', format: 'cjs',
+  const { computeLayout } = await load('webview/src/layouts/dagre.ts', {}, {
     plugins: patched ? [{ name: 'dagre-patches', setup(build) {
       build.onLoad({ filter: /[\\/]node_modules[\\/](dagre|graphlib)[\\/].*\.js$/ }, ({ path: filename }) => ({
         contents: patchDagre(fs.readFileSync(filename, 'utf8'), filename), loader: 'js',
       }));
     } }] : [],
   });
-  const mod = new Module(path.resolve('layout-test.cjs'));
-  mod.paths = module.paths;
-  mod._compile(result.outputFiles[0].text, path.resolve('layout-test.cjs'));
-  return mod.exports.computeLayout;
+  return computeLayout;
 }
 
 function history(count, merges = false) {

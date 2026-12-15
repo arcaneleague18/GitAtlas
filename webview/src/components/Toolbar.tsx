@@ -1,10 +1,10 @@
-/**
- * Toolbar — Graph controls (fit view, zoom, refresh).
- *
- * Positioned in the top-right corner of the graph view.
- * Provides quick access to view manipulation and refresh.
- */
-
+import { getTimeAgo, getCommitFullDate } from '../commit-display';
+import { useVSCodeMessage } from '../hooks/useVSCodeMessage';
+import { useCommitNavigation } from '../hooks/useCommitNavigation';
+import type { CommitCard } from '../store/flow-graph';
+import { translucent } from '../store/branch-colors';
+import type { ExtensionToWebviewMessage } from '../types';
+import { indexCommits } from '../store/commit-search';
 import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -31,40 +31,8 @@ function SearchCommitsIcon(props: React.SVGProps<SVGSVGElement>) {
   );
 }
 
-function getCommitTimeAgo(unixTimestamp: number): string {
-  if (!unixTimestamp) return '';
-  const sec = unixTimestamp > 1e11 ? Math.floor(unixTimestamp / 1000) : unixTimestamp;
-  const now = Math.floor(Date.now() / 1000);
-  const diff = Math.max(0, now - sec);
-  if (diff < 60) return 'just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
-  if (diff < 31536000) return `${Math.floor(diff / 2592000)}mo ago`;
-  return `${Math.floor(diff / 31536000)}y ago`;
-}
-
-function getCommitFullDate(unixTimestamp: number): string {
-  if (!unixTimestamp) return '';
-  const ms = unixTimestamp < 1e11 ? unixTimestamp * 1000 : unixTimestamp;
-  return new Date(ms).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-
-interface FileSearchCommit {
-  hash: string;
-  shortHash: string;
-  message: string;
-  author: string;
-  date: string;
-}
+type Popup = 'legend' | 'remotes' | 'files' | 'commits' | 'rebase' | 'merge';
+type FileResults = Extract<ExtensionToWebviewMessage, { type: 'file-search-results' }>;
 
 function ToolbarComponent() {
   const reactFlow = useReactFlow();
@@ -73,152 +41,85 @@ function ToolbarComponent() {
     commitCount,
     branchCount,
     currentBranch,
-    headHash,
     hasMore,
     showLostCommits,
     hasAgentSessions,
     showAgentSessions,
     lostSelection,
-    setLostSelection,
+    toggleLostSelection,
     setShowLostCommits,
     showStashes,
     setShowStashes,
     branchColors,
     remotes,
     nodes,
-    selectNode,
+    graphNodes,
     selectedNodeId,
   } = useGraphStore();
 
-  const [isLegendOpen, setIsLegendOpen] = useState(false);
-  const [isRemotePopupOpen, setIsRemotePopupOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const toggle = useCallback((name: Popup) => setPopup(prev => prev === name ? null : name), []);
+  const popupRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<{ filePath: string; commits: FileSearchCommit[] } | null>(null);
+  const [searchResults, setSearchResults] = useState<FileResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [isConfirmingPurge, setIsConfirmingPurge] = useState<string | null>(null);
   const [isPurging, setIsPurging] = useState<string | null>(null);
-  const [isCommitSearchOpen, setIsCommitSearchOpen] = useState(false);
   const [commitSearchQuery, setCommitSearchQuery] = useState('');
-  const commitSearchPopupRef = useRef<HTMLDivElement>(null);
   const commitSearchInputRef = useRef<HTMLInputElement>(null);
-  const flyAnimationRef = useRef<number | null>(null);
-  const legendRef = useRef<HTMLDivElement>(null);
-  const remotePopupRef = useRef<HTMLDivElement>(null);
-  const searchPopupRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const rebaseDropdownRef = useRef<HTMLDivElement>(null);
-  const mergeDropdownRef = useRef<HTMLDivElement>(null);
-  const [isRebaseDropdownOpen, setIsRebaseDropdownOpen] = useState(false);
-  const [isMergeDropdownOpen, setIsMergeDropdownOpen] = useState(false);
   const [isPullModalOpen, setIsPullModalOpen] = useState(false);
 
   const currentBranchColor = branchColors.find((b) => b.isCurrent)?.color ?? '#aaaaaa';
 
-  // Listen for search results and purge results from extension
-  useEffect(() => {
-    const handler = (event: MessageEvent) => {
-      const msg = event.data;
-      if (msg.type === 'file-search-results') {
-        setSearchResults({ filePath: msg.filePath, commits: msg.commits });
+  useVSCodeMessage(msg => {
+    switch (msg.type) {
+      case 'file-search-results':
+        setSearchResults(msg);
         setIsSearching(false);
-      } else if (msg.type === 'file-purge-started') {
+        break;
+      case 'file-purge-started':
         setIsConfirmingPurge(null);
         setIsPurging(msg.filePath);
-      } else if (msg.type === 'file-purge-cancelled') {
+        break;
+      case 'file-purge-cancelled':
         setIsConfirmingPurge(null);
-      } else if (msg.type === 'file-purge-result') {
+        break;
+      case 'file-purge-result':
         setIsPurging(null);
-        if (msg.success) {
-          // File is purged — update results to show empty
-          setSearchResults(prev => prev ? { ...prev, commits: [] } : null);
-        }
-      }
-    };
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
-  }, []);
-
-  // Close popups when clicking outside or pressing Escape
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent | PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-
-      if (legendRef.current && !legendRef.current.contains(target)) {
-        setIsLegendOpen(false);
-      }
-      if (remotePopupRef.current && !remotePopupRef.current.contains(target)) {
-        setIsRemotePopupOpen(false);
-      }
-      if (searchPopupRef.current && !searchPopupRef.current.contains(target)) {
-        setIsSearchOpen(false);
-      }
-      if (commitSearchPopupRef.current && !commitSearchPopupRef.current.contains(target)) {
-        setIsCommitSearchOpen(false);
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsLegendOpen(false);
-        setIsRemotePopupOpen(false);
-        setIsSearchOpen(false);
-        setIsCommitSearchOpen(false);
-      }
-      // Ctrl+F or Cmd+F opens Find Commits & Tags
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        const target = e.target as HTMLElement | null;
-        const isEditing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
-        if (!isEditing || target === commitSearchInputRef.current) {
-          e.preventDefault();
-          setIsCommitSearchOpen((prev) => {
-            const next = !prev;
-            if (next) {
-              setIsSearchOpen(false);
-              setIsRemotePopupOpen(false);
-              setIsLegendOpen(false);
-            }
-            return next;
-          });
-        }
-      }
-    };
-
-    // Use capture phase so React Flow canvas events (which stop bubbling) are intercepted
-    document.addEventListener('pointerdown', handleClickOutside, true);
-    document.addEventListener('mousedown', handleClickOutside, true);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handleClickOutside, true);
-      document.removeEventListener('mousedown', handleClickOutside, true);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
-
-  // Cancel any running camera animation on unmount
-  useEffect(() => {
-    return () => {
-      if (flyAnimationRef.current !== null) {
-        cancelAnimationFrame(flyAnimationRef.current);
-      }
-    };
-  }, []);
-
-  // Focus search input when popup opens
-  useEffect(() => {
-    if (isSearchOpen && searchInputRef.current) {
-      searchInputRef.current.focus();
+        if (msg.success) setSearchResults(prev => prev?.filePath === msg.filePath ? { ...prev, commits: [] } : prev);
+        break;
     }
-  }, [isSearchOpen]);
+  });
 
-  // Focus commit search input when popup opens
   useEffect(() => {
-    if (isCommitSearchOpen && commitSearchInputRef.current) {
-      commitSearchInputRef.current.focus();
-      commitSearchInputRef.current.select();
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !popupRef.current?.contains(event.target)) setPopup(null);
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPopup(null);
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.matches('input, textarea') && target !== commitSearchInputRef.current) return;
+      event.preventDefault();
+      toggle('commits');
+    };
+    // React Flow stops propagation on the canvas.
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('keydown', keyDown);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('keydown', keyDown);
+    };
+  }, [toggle]);
+
+  useEffect(() => {
+    if (popup === 'files') searchInputRef.current?.focus();
+    if (popup === 'commits') {
+      commitSearchInputRef.current?.focus();
+      commitSearchInputRef.current?.select();
     }
-  }, [isCommitSearchOpen]);
+  }, [popup]);
 
   const handleFitView = useCallback(() => {
     reactFlow.fitView({ padding: 0.2, duration: 500 });
@@ -269,18 +170,18 @@ function ToolbarComponent() {
   }, [showStashes, setShowStashes]);
 
   const handleEditRemoteUrl = useCallback(() => {
-    setIsRemotePopupOpen(false);
+    setPopup(null);
     postMessage({ type: 'edit-remote-url' });
   }, []);
 
   const handleRemoveRemoteUrl = useCallback(() => {
-    setIsRemotePopupOpen(false);
+    setPopup(null);
     postMessage({ type: 'remove-remote-url' });
   }, []);
 
   const handleCopyRemoteUrl = useCallback((url: string) => {
     navigator.clipboard.writeText(url);
-    setIsRemotePopupOpen(false);
+    setPopup(null);
   }, []);
 
   const handleSearchSubmit = useCallback(() => {
@@ -296,36 +197,12 @@ function ToolbarComponent() {
     postMessage({ type: 'purge-file-from-history', filePath });
   }, []);
 
-  const handleToggleSearch = useCallback(() => {
-    setIsSearchOpen(prev => {
-      const next = !prev;
-      if (next) {
-        setIsCommitSearchOpen(false);
-        setIsRemotePopupOpen(false);
-        setIsLegendOpen(false);
-      }
-      return next;
-    });
-  }, []);
-
   const handleClearSearch = useCallback(() => {
     setSearchQuery('');
     setSearchResults(null);
     if (searchInputRef.current) {
       searchInputRef.current.focus();
     }
-  }, []);
-
-  const handleToggleCommitSearch = useCallback(() => {
-    setIsCommitSearchOpen(prev => {
-      const next = !prev;
-      if (next) {
-        setIsSearchOpen(false);
-        setIsRemotePopupOpen(false);
-        setIsLegendOpen(false);
-      }
-      return next;
-    });
   }, []);
 
   const handleClearCommitSearch = useCallback(() => {
@@ -335,301 +212,18 @@ function ToolbarComponent() {
     }
   }, []);
 
-  interface SearchMatch {
-    nodeId: string;
-    hash: string;
-    shortHash: string;
-    message: string;
-    author: string;
-    timestamp: number;
-    color: string;
-    isHead?: boolean;
-    tags: readonly string[];
-    branches: readonly string[];
-    matchType: 'message' | 'hash' | 'tag' | 'branch';
-    matchedTag?: string;
-  }
-
-  const headCommitNode = useMemo<SearchMatch | null>(() => {
-    const commitNodes = nodes.filter(
-      (n) => n.type === 'commit' || (n.data as any)?.kind === 'commit'
-    );
-    const target =
-      commitNodes.find((n) => {
-        const d = (n.data ?? {}) as any;
-        return Boolean(d.isHead || (headHash && (n.id === headHash || d.hash === headHash)));
-      }) ?? nodes.find((n) => n.id === headHash || (n.data as any)?.hash === headHash);
-
-    if (!target) return null;
-    const d = (target.data ?? {}) as any;
-    const hash = d.hash ?? target.id;
-    const shortHash = d.shortHash ?? (hash ? hash.substring(0, 7) : target.id.substring(0, 7));
-    return {
-      nodeId: target.id,
-      hash,
-      shortHash,
-      message: d.message ?? '',
-      author: d.author ?? '',
-      timestamp: d.timestamp ?? 0,
-      color: d.color ?? '#58a6ff',
-      isHead: true,
-      tags: d.tags ?? [],
-      branches: d.branches ?? [],
-      matchType: 'message',
-    };
-  }, [nodes, headHash]);
-
-  const recentCommits = useMemo<SearchMatch[]>(() => {
-    const commitNodes = nodes.filter(
-      (n) => n.type === 'commit' || (n.data as any)?.kind === 'commit'
-    );
-
-    // Sort by timestamp descending
-    const sorted = [...commitNodes].sort((a, b) => {
-      const tA = ((a.data ?? {}) as any).timestamp ?? 0;
-      const tB = ((b.data ?? {}) as any).timestamp ?? 0;
-      return tB - tA;
-    });
-
-    // Exclude the head commit node if present so it doesn't duplicate
-    const filtered = headCommitNode
-      ? sorted.filter(
-          (n) =>
-            n.id !== headCommitNode.nodeId &&
-            (n.data as any)?.hash !== headCommitNode.hash
-        )
-      : sorted;
-
-    return filtered.slice(0, 15).map((n) => {
-      const d = (n.data ?? {}) as any;
-      const hash = d.hash ?? n.id;
-      const shortHash = d.shortHash ?? (hash ? hash.substring(0, 7) : n.id.substring(0, 7));
-      return {
-        nodeId: n.id,
-        hash,
-        shortHash,
-        message: d.message ?? '',
-        author: d.author ?? '',
-        timestamp: d.timestamp ?? 0,
-        color: d.color ?? '#58a6ff',
-        isHead: false,
-        tags: d.tags ?? [],
-        branches: d.branches ?? [],
-        matchType: 'message',
-      };
-    });
-  }, [nodes, headCommitNode]);
-
-  const commitSearchResults = useMemo<SearchMatch[]>(() => {
-    const q = commitSearchQuery.trim().toLowerCase();
-    if (!q) return [];
-
-    const commitNodes = nodes.filter(
-      (n) => n.type === 'commit' || (n.data as any)?.kind === 'commit'
-    );
-
-    const matches: SearchMatch[] = [];
-
-    for (const n of commitNodes) {
-      const d = (n.data ?? {}) as any;
-      const hash = d.hash ?? n.id;
-      const shortHash = d.shortHash ?? (hash ? hash.substring(0, 7) : n.id.substring(0, 7));
-      const message = d.message ?? '';
-      const tags: readonly string[] = d.tags ?? [];
-      const branches: readonly string[] = d.branches ?? [];
-
-      const hashMatch = hash.toLowerCase().includes(q) || shortHash.toLowerCase().includes(q);
-      const matchedTag = tags.find((t) => t.toLowerCase().includes(q));
-      const tagMatch = Boolean(matchedTag);
-      const msgMatch = message.toLowerCase().includes(q);
-      const matchedBranch = branches.find((b) => b.toLowerCase().includes(q));
-      const branchMatch = Boolean(matchedBranch);
-
-      if (hashMatch || tagMatch || msgMatch || branchMatch) {
-        let matchType: 'message' | 'hash' | 'tag' | 'branch' = 'message';
-        if (tagMatch) matchType = 'tag';
-        else if (hashMatch) matchType = 'hash';
-        else if (branchMatch) matchType = 'branch';
-
-        const isHead = Boolean(
-          d.isHead || (headHash && (n.id === headHash || hash === headHash))
-        );
-
-        matches.push({
-          nodeId: n.id,
-          hash,
-          shortHash,
-          message,
-          author: d.author ?? '',
-          timestamp: d.timestamp ?? 0,
-          color: d.color ?? '#58a6ff',
-          isHead,
-          tags,
-          branches,
-          matchType,
-          matchedTag,
-        });
-      }
-    }
-
-    // Sort: HEAD commit first if matched, then tag matches, then exact hash matches, then timestamp descending
-    matches.sort((a, b) => {
-      if (a.isHead && !b.isHead) return -1;
-      if (!a.isHead && b.isHead) return 1;
-
-      if (a.matchType === 'tag' && b.matchType !== 'tag') return -1;
-      if (b.matchType === 'tag' && a.matchType !== 'tag') return 1;
-
-      if (a.matchType === 'hash' && b.matchType !== 'hash') return -1;
-      if (b.matchType === 'hash' && a.matchType !== 'hash') return 1;
-
-      return b.timestamp - a.timestamp;
-    });
-
-    return matches.slice(0, 50);
-  }, [nodes, commitSearchQuery, headHash]);
-
-  const handleSelectSearchCommit = useCallback(
-    (commitHash: string, shortHash: string) => {
-      const flowNodes = reactFlow.getNodes();
-      let targetNode = flowNodes.find(
-        (n) =>
-          n.id === commitHash ||
-          n.id === shortHash ||
-          n.data?.hash === commitHash ||
-          n.data?.shortHash === shortHash
-      );
-
-      if (!targetNode) {
-        targetNode = nodes.find(
-          (n) =>
-            n.id === commitHash ||
-            n.id === shortHash ||
-            (n.data as any)?.hash === commitHash ||
-            (n.data as any)?.shortHash === shortHash
-        );
-      }
-
-      const nodeId = targetNode?.id ?? commitHash;
-      selectNode(nodeId);
-      postMessage({ type: 'node-selected', nodeId });
-
-      if (targetNode) {
-        // Cancel any active camera flight
-        if (flyAnimationRef.current !== null) {
-          cancelAnimationFrame(flyAnimationRef.current);
-          flyAnimationRef.current = null;
-        }
-
-        const width = targetNode.measured?.width ?? (targetNode as any).width ?? 220;
-        const height = targetNode.measured?.height ?? (targetNode as any).height ?? 80;
-        const targetNodeCenterX = targetNode.position.x + width / 2;
-        const targetNodeCenterY = targetNode.position.y + height / 2;
-
-        const currentViewport = reactFlow.getViewport();
-        const startX = currentViewport.x;
-        const startY = currentViewport.y;
-        const startZoom = currentViewport.zoom;
-
-        const flowEl = document.querySelector('.react-flow') as HTMLElement | null;
-        const containerWidth = flowEl?.clientWidth || window.innerWidth || 1200;
-        const containerHeight = flowEl?.clientHeight || window.innerHeight || 800;
-
-        // Position node towards left-center so the right-side search dialog has breathing room
-        const screenAnchorX = containerWidth / 2 - 170;
-        const screenAnchorY = containerHeight / 2;
-
-        // Find the current canvas position currently resting under screenAnchor
-        const currentCanvasX = (screenAnchorX - startX) / startZoom;
-        const currentCanvasY = (screenAnchorY - startY) / startZoom;
-
-        const dx = targetNodeCenterX - currentCanvasX;
-        const dy = targetNodeCenterY - currentCanvasY;
-        const dist = Math.hypot(dx, dy);
-
-        // Desired target zoom: comfortable reading overview zoom (~0.76 - 0.82)
-        // If user is currently zoomed in, smoothly pull back to 0.78
-        // If user is already zoomed out (< 0.7), bring up to 0.72
-        let targetZoom = 0.78;
-        if (startZoom < 0.7) {
-          targetZoom = Math.max(0.68, startZoom);
-        } else if (startZoom <= 0.85) {
-          targetZoom = startZoom;
-        } else {
-          targetZoom = 0.80;
-        }
-
-        // Swoop zoom-out effect:
-        // During camera flight, zoom dips down (pulls back out) along a sine arc
-        // so the user sees a panoramic overview of the graph during travel,
-        // then smoothly glides in to land on the commit.
-        const dipFactor = Math.min(0.28, Math.max(0.12, (dist / 1000) * 0.20 + 0.10));
-        const dipAmount = Math.min(startZoom, targetZoom) * dipFactor;
-
-        // Dynamic flight duration based on travel distance (580ms to 880ms)
-        const duration = Math.min(880, Math.max(580, 520 + Math.sqrt(dist) * 9.5));
-        const startTime = performance.now();
-
-        // Quintic ease in-out for zero initial and final jerk (ultra-smooth)
-        const ease = (t: number) =>
-          t < 0.5 ? 16 * Math.pow(t, 5) : 1 - Math.pow(-2 * t + 2, 5) / 2;
-
-        const step = (now: number) => {
-          const rawProgress = (now - startTime) / duration;
-          const progress = Math.min(1, Math.max(0, rawProgress));
-          const eased = ease(progress);
-
-          // Interpolate canvas focus point
-          const curCanvasX = currentCanvasX + (targetNodeCenterX - currentCanvasX) * eased;
-          const curCanvasY = currentCanvasY + (targetNodeCenterY - currentCanvasY) * eased;
-
-          // Interpolate base zoom from startZoom to targetZoom
-          const baseZoom = startZoom + (targetZoom - startZoom) * eased;
-
-          // Parabolic / sinusoidal zoom-out dip at midpoint
-          const dip = Math.sin(Math.PI * eased) * dipAmount;
-          const curZoom = Math.max(0.25, baseZoom - dip);
-
-          // Calculate viewport x & y so curCanvasX/curCanvasY sits at screenAnchorX/screenAnchorY
-          const curViewportX = screenAnchorX - curCanvasX * curZoom;
-          const curViewportY = screenAnchorY - curCanvasY * curZoom;
-
-          reactFlow.setViewport({
-            x: curViewportX,
-            y: curViewportY,
-            zoom: curZoom,
-          });
-
-          if (progress < 1) {
-            flyAnimationRef.current = requestAnimationFrame(step);
-          } else {
-            // Final exact frame
-            reactFlow.setViewport({
-              x: screenAnchorX - targetNodeCenterX * targetZoom,
-              y: screenAnchorY - targetNodeCenterY * targetZoom,
-              zoom: targetZoom,
-            });
-            flyAnimationRef.current = null;
-          }
-        };
-
-        flyAnimationRef.current = requestAnimationFrame(step);
-      }
-    },
-    [reactFlow, selectNode, nodes]
-  );
+  const { head: headCommitNode, recent: recentCommits, search } = useMemo(() => indexCommits(nodes), [nodes]);
+  const commitSearchResults = useMemo(() => search(commitSearchQuery), [search, commitSearchQuery]);
+  const handleSelectSearchCommit = useCommitNavigation();
 
   const renderCommitItem = useCallback(
-    (c: SearchMatch) => {
-      const isSelected =
-        selectedNodeId === c.hash ||
-        selectedNodeId === c.shortHash ||
-        selectedNodeId === c.nodeId;
+    (c: CommitCard) => {
+      const isSelected = selectedNodeId === c.hash;
       return (
         <div
           key={c.hash}
           className={`commit-search-item ${c.isHead ? 'is-head' : ''} ${isSelected ? 'selected' : ''}`}
-          onClick={() => handleSelectSearchCommit(c.hash, c.shortHash)}
+          onClick={() => handleSelectSearchCommit(c.hash)}
           title={
             c.isHead
               ? `Current checked-out commit (HEAD: ${c.shortHash}). Click to view in graph`
@@ -642,7 +236,7 @@ function ToolbarComponent() {
                 className="commit-search-dot"
                 style={{
                   backgroundColor: c.color,
-                  boxShadow: `0 0 6px ${c.color}88`,
+                  boxShadow: `0 0 6px ${translucent(c.color, 53)}`,
                 }}
               />
               <span className="commit-search-hash">{c.shortHash}</span>
@@ -680,7 +274,7 @@ function ToolbarComponent() {
               )}
             </div>
             <span className="commit-search-date" title={getCommitFullDate(c.timestamp)}>
-              {getCommitTimeAgo(c.timestamp)}
+              {getTimeAgo(c.timestamp)}
             </span>
           </div>
           <div className="commit-search-item-bottom">
@@ -696,63 +290,27 @@ function ToolbarComponent() {
   );
 
   const primaryRemote = remotes.find(r => r.name === 'origin') ?? remotes[0];
-  const hasStashes = nodes.some(n => n.type === 'stash' || (n.data as any)?.kind === 'stash');
+  const hasStashes = nodes.some(n => n.type === 'stash');
   const isRebasing = repositoryState === 'rebasing';
   const isMerging = repositoryState === 'merging';
 
-  // Close rebase dropdown on outside click
-  useEffect(() => {
-    if (!isRebaseDropdownOpen) return;
-    const handleOutside = (e: MouseEvent | PointerEvent) => {
-      const target = e.target as Node | null;
-      if (target && rebaseDropdownRef.current && !rebaseDropdownRef.current.contains(target)) {
-        setIsRebaseDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handleOutside, true);
-    document.addEventListener('mousedown', handleOutside, true);
-    return () => {
-      document.removeEventListener('pointerdown', handleOutside, true);
-      document.removeEventListener('mousedown', handleOutside, true);
-    };
-  }, [isRebaseDropdownOpen]);
-
-  // Close merge dropdown on outside click
-  useEffect(() => {
-    if (!isMergeDropdownOpen) return;
-    const handleOutside = (e: MouseEvent | PointerEvent) => {
-      const target = e.target as Node | null;
-      if (target && mergeDropdownRef.current && !mergeDropdownRef.current.contains(target)) {
-        setIsMergeDropdownOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handleOutside, true);
-    document.addEventListener('mousedown', handleOutside, true);
-    return () => {
-      document.removeEventListener('pointerdown', handleOutside, true);
-      document.removeEventListener('mousedown', handleOutside, true);
-    };
-  }, [isMergeDropdownOpen]);
-
   return (
     <>
-      {/* Top-right toolbar */}
       <div className="graph-toolbar">
-        {/* Rebase In Progress Button */}
         {isRebasing && (
-          <div style={{ position: 'relative' }} ref={rebaseDropdownRef}>
+          <div style={{ position: 'relative' }} ref={popup === 'rebase' ? popupRef : null}>
             <button
-              className={`toolbar-button rebase-progress-btn ${isRebaseDropdownOpen ? 'active' : ''}`}
-              onClick={() => setIsRebaseDropdownOpen(prev => !prev)}
+              className={`toolbar-button rebase-progress-btn ${popup === 'rebase' ? 'active' : ''}`}
+              onClick={() => toggle('rebase')}
               title="Rebase is in progress. Click for options."
             >
               <span className="rebase-progress-dot" />
               Rebase in progress
-              <span className="rebase-progress-chevron">{isRebaseDropdownOpen ? '\u25B4' : '\u25BE'}</span>
+              <span className="rebase-progress-chevron">{popup === 'rebase' ? '\u25B4' : '\u25BE'}</span>
             </button>
 
             <AnimatePresence>
-              {isRebaseDropdownOpen && (
+              {popup === 'rebase' && (
                 <motion.div
                   className="rebase-toolbar-dropdown"
                   initial={{ opacity: 0, y: -5 }}
@@ -763,7 +321,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item"
                     onClick={() => {
-                      setIsRebaseDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'rebase-continue' });
                     }}
                   >
@@ -776,7 +334,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item"
                     onClick={() => {
-                      setIsRebaseDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'rebase-skip' });
                     }}
                   >
@@ -789,7 +347,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item danger"
                     onClick={() => {
-                      setIsRebaseDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'rebase-abort' });
                     }}
                   >
@@ -805,21 +363,20 @@ function ToolbarComponent() {
           </div>
         )}
 
-        {/* Merge In Progress Button */}
         {isMerging && (
-          <div style={{ position: 'relative' }} ref={mergeDropdownRef}>
+          <div style={{ position: 'relative' }} ref={popup === 'merge' ? popupRef : null}>
             <button
-              className={`toolbar-button merge-progress-btn ${isMergeDropdownOpen ? 'active' : ''}`}
-              onClick={() => setIsMergeDropdownOpen(prev => !prev)}
+              className={`toolbar-button merge-progress-btn ${popup === 'merge' ? 'active' : ''}`}
+              onClick={() => toggle('merge')}
               title="Merge is in progress. Click for options."
             >
               <span className="merge-progress-dot" />
               Merge in progress
-              <span className="merge-progress-chevron">{isMergeDropdownOpen ? '\u25B4' : '\u25BE'}</span>
+              <span className="merge-progress-chevron">{popup === 'merge' ? '\u25B4' : '\u25BE'}</span>
             </button>
 
             <AnimatePresence>
-              {isMergeDropdownOpen && (
+              {popup === 'merge' && (
                 <motion.div
                   className="rebase-toolbar-dropdown"
                   initial={{ opacity: 0, y: -5 }}
@@ -830,7 +387,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item"
                     onClick={() => {
-                      setIsMergeDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'resolve-conflicts' });
                     }}
                   >
@@ -843,7 +400,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item"
                     onClick={() => {
-                      setIsMergeDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'merge-continue' });
                     }}
                   >
@@ -856,7 +413,7 @@ function ToolbarComponent() {
                   <div
                     className="rebase-toolbar-dropdown-item danger"
                     onClick={() => {
-                      setIsMergeDropdownOpen(false);
+                      setPopup(null);
                       postMessage({ type: 'merge-abort' });
                     }}
                   >
@@ -883,11 +440,10 @@ function ToolbarComponent() {
           </button>
         )}
 
-        {/* Find Commits & Tags Search */}
-        <div ref={commitSearchPopupRef}>
+        <div ref={popup === 'commits' ? popupRef : null}>
           <button
-            className={`toolbar-button ${isCommitSearchOpen ? 'active' : ''}`}
-            onClick={handleToggleCommitSearch}
+            className={`toolbar-button ${popup === 'commits' ? 'active' : ''}`}
+            onClick={() => toggle('commits')}
             title="Find Commits or Tags (Ctrl+F)"
             style={{ fontSize: '14px' }}
           >
@@ -895,7 +451,7 @@ function ToolbarComponent() {
           </button>
 
           <AnimatePresence>
-            {isCommitSearchOpen && (
+            {popup === 'commits' && (
               <motion.div
                 initial={{ opacity: 0, y: -10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -917,7 +473,7 @@ function ToolbarComponent() {
                     </span>
                     <button
                       className="commit-search-close-btn"
-                      onClick={() => setIsCommitSearchOpen(false)}
+                      onClick={() => setPopup(null)}
                       title="Close (Esc)"
                     >
                       &#x2715;
@@ -935,27 +491,11 @@ function ToolbarComponent() {
                     onChange={(e) => setCommitSearchQuery(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        if (commitSearchQuery.trim()) {
-                          if (commitSearchResults.length > 0) {
-                            handleSelectSearchCommit(
-                              commitSearchResults[0].hash,
-                              commitSearchResults[0].shortHash
-                            );
-                          }
-                        } else if (headCommitNode) {
-                          handleSelectSearchCommit(
-                            headCommitNode.hash,
-                            headCommitNode.shortHash
-                          );
-                        } else if (recentCommits.length > 0) {
-                          handleSelectSearchCommit(
-                            recentCommits[0].hash,
-                            recentCommits[0].shortHash
-                          );
-                        }
+                        const target = commitSearchQuery.trim() ? commitSearchResults[0] : headCommitNode ?? recentCommits[0];
+                        if (target) handleSelectSearchCommit(target.hash);
                       }
                       if (e.key === 'Escape') {
-                        setIsCommitSearchOpen(false);
+                        setPopup(null);
                       }
                       e.stopPropagation();
                     }}
@@ -1013,11 +553,10 @@ function ToolbarComponent() {
           </AnimatePresence>
         </div>
 
-        {/* File History Search */}
-        <div ref={searchPopupRef}>
+        <div ref={popup === 'files' ? popupRef : null}>
           <button
-            className={`toolbar-button ${isSearchOpen ? 'active' : ''}`}
-            onClick={handleToggleSearch}
+            className={`toolbar-button ${popup === 'files' ? 'active' : ''}`}
+            onClick={() => toggle('files')}
             title="Search File/Folder in History"
             style={{ fontSize: '14px' }}
           >
@@ -1025,7 +564,7 @@ function ToolbarComponent() {
           </button>
 
           <AnimatePresence>
-            {isSearchOpen && (
+            {popup === 'files' && (
               <motion.div
                 initial={{ opacity: 0, y: -10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1041,7 +580,7 @@ function ToolbarComponent() {
                   </span>
                   <button
                     className="file-search-close-btn"
-                    onClick={() => setIsSearchOpen(false)}
+                    onClick={() => setPopup(null)}
                     title="Close (Esc)"
                   >
                     &#x2715;
@@ -1078,7 +617,6 @@ function ToolbarComponent() {
                   </button>
                 </div>
 
-                {/* Results */}
                 {searchResults && (
                   <div className="file-search-results">
                     {searchResults.commits.length === 0 ? (
@@ -1103,7 +641,6 @@ function ToolbarComponent() {
                           </button>
                         </div>
 
-                        {/* Command Preview for Search */}
                         <div className="file-search-commands">
                           <div className="file-search-commands-label">Commands</div>
                           <div className="file-search-commands-block">
@@ -1116,21 +653,23 @@ function ToolbarComponent() {
 
                         <div className="file-search-commit-list">
                           {searchResults.commits.map((c) => {
-                            const isSelected = selectedNodeId === c.hash || selectedNodeId === c.shortHash;
+                            const loaded = graphNodes.has(c.hash);
+                            const isSelected = selectedNodeId === c.hash;
                             return (
-                              <div
+                              <button
                                 key={c.hash}
+                                disabled={!loaded}
                                 className={`file-search-commit ${isSelected ? 'selected' : ''}`}
-                                onClick={() => handleSelectSearchCommit(c.hash, c.shortHash)}
-                                title={`Click to view commit ${c.shortHash} in graph`}
+                                onClick={() => handleSelectSearchCommit(c.hash)}
+                                title={loaded ? `Click to view commit ${c.shortHash} in graph` : 'Commit is outside the loaded graph'}
                               >
                                 <span className="file-search-commit-hash">{c.shortHash}</span>
                                 <span className="file-search-commit-msg" title={c.message}>{c.message}</span>
-                                <span className="file-search-commit-author">{c.author}</span>
+                                <span className="file-search-commit-author">{loaded ? c.author : 'Outside loaded graph'}</span>
                                 <span className="file-search-commit-date">
                                   {new Date(c.date).toLocaleDateString()}
                                 </span>
-                              </div>
+                              </button>
                             );
                           })}
                         </div>
@@ -1143,17 +682,17 @@ function ToolbarComponent() {
           </AnimatePresence>
         </div>
 
-        <div style={{ position: 'relative' }} ref={remotePopupRef}>
+        <div style={{ position: 'relative' }} ref={popup === 'remotes' ? popupRef : null}>
           <button
             className="toolbar-button"
-            onClick={() => setIsRemotePopupOpen(!isRemotePopupOpen)}
+            onClick={() => toggle('remotes')}
             title="Remote URL Settings"
           >
             <img src={GlobeIcon} style={{ width: '1.2em', height: '1.2em' }} alt="Globe" />
           </button>
           
           <AnimatePresence>
-            {isRemotePopupOpen && (
+            {popup === 'remotes' && (
               <motion.div
                 initial={{ opacity: 0, y: -10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1232,12 +771,7 @@ function ToolbarComponent() {
               title="Delete lost commits"
               aria-label="Delete lost commits"
               aria-expanded={!!lostSelection}
-              onClick={() => {
-                if (lostSelection) return setLostSelection(null);
-                const current = nodes.find(n => n.id === selectedNodeId && n.data.isOrphaned);
-                selectNode(null);
-                setLostSelection(new Set(current ? [current.id] : []));
-              }}
+              onClick={toggleLostSelection}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
@@ -1255,21 +789,20 @@ function ToolbarComponent() {
                   postMessage({ type: 'delete-lost-commits', hashes: 'all' })}>
                   Delete all lost commits
                 </button>
-                <button onClick={() => setLostSelection(null)}>Done</button>
+                <button onClick={toggleLostSelection}>Done</button>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Bottom-left status bar */}
       <div className="graph-status-bar glass">
         <div className="status-item" title={`Repository is ${repositoryState}`}>
           <div
             className="status-dot branch-color-dot"
             style={{
               backgroundColor: currentBranchColor,
-              boxShadow: `0 0 6px ${currentBranchColor}aa`,
+              boxShadow: `0 0 6px ${translucent(currentBranchColor, 67)}`,
             }}
           />
           <span>
@@ -1282,20 +815,18 @@ function ToolbarComponent() {
           <span>{commitCount} commits</span>
         </div>
 
-        {/* Clickable Branches Status Item with Legend Popover */}
-        <div className="status-item clickable-branches-item" ref={legendRef}>
+        <div className="status-item clickable-branches-item" ref={popup === 'legend' ? popupRef : null}>
           <button
-            className={`status-branches-btn ${isLegendOpen ? 'active' : ''}`}
-            onClick={() => setIsLegendOpen((prev) => !prev)}
+            className={`status-branches-btn ${popup === 'legend' ? 'active' : ''}`}
+            onClick={() => toggle('legend')}
             title="Click to toggle branch color legend"
           >
             <span>{branchCount} branches</span>
-            <span className="branches-chevron">{isLegendOpen ? '▲' : '▼'}</span>
+            <span className="branches-chevron">{popup === 'legend' ? '▲' : '▼'}</span>
           </button>
 
-          {/* Branch Color Legend Popover */}
           <AnimatePresence>
-            {isLegendOpen && (
+            {popup === 'legend' && (
               <motion.div
                 className="branch-legend-popover"
                 initial={{ opacity: 0, y: 8, scale: 0.95 }}
@@ -1318,7 +849,7 @@ function ToolbarComponent() {
                           className="popover-branch-dot"
                           style={{
                             backgroundColor: b.color,
-                            boxShadow: `0 0 6px ${b.color}aa`,
+                            boxShadow: `0 0 6px ${translucent(b.color, 67)}`,
                           }}
                         />
                         <span className="popover-branch-name" title={b.name}>
@@ -1371,7 +902,6 @@ function ToolbarComponent() {
         )}
       </div>
 
-      {/* Full-Screen Purge Loading Overlay */}
       <AnimatePresence>
         {isPurging && (
           <motion.div

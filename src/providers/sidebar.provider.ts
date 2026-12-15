@@ -1,25 +1,10 @@
-/**
- * Sidebar TreeView Provider — displays repository structure in the sidebar.
- *
- * Renders a hierarchical tree with sections for:
- * - Current State (HEAD, branch, clean/dirty indicator)
- * - Branches (local and remote, current highlighted)
- * - Recent Commits (last N with hash + message)
- * - Working Directory (modified / staged / untracked counts)
- * - Stashes
- * - Tags
- * - Remotes
- *
- * Each item has contextual icons and fires commands to interact
- * with the graph webview.
- */
-
 import * as vscode from 'vscode';
 import { RepositoryStateEngine } from '../engine/state-engine.js';
 import type { GithubIntegrationEngine } from '../engine/github-integration.js';
 import { DisposableBase } from '../utils/disposable.js';
 import type {
   RepositoryGraph,
+  RepositoryState,
   GraphNode,
   BranchNodeData,
   TagNodeData,
@@ -27,11 +12,16 @@ import type {
   WorkingDirectoryNodeData,
 } from '../engine/types.js';
 
+const STATES: Record<RepositoryState, [string, string]> = {
+  clean: ['✓ Clean', 'pass-filled'],
+  dirty: ['● Uncommitted changes', 'circle-filled'],
+  merging: ['⚡ Merge in progress', 'warning'],
+  rebasing: ['⚡ Rebase in progress', 'warning'],
+  'cherry-picking': ['⚡ Cherry-pick in progress', 'warning'],
+  reverting: ['⚡ Revert in progress', 'warning'],
+  bisecting: ['⚡ Bisect in progress', 'warning'],
+};
 
-
-/**
- * A single item in the sidebar tree.
- */
 export class SidebarTreeItem extends vscode.TreeItem {
   constructor(
     public readonly label: string,
@@ -40,6 +30,7 @@ export class SidebarTreeItem extends vscode.TreeItem {
     public readonly nodeId?: string,
   ) {
     super(label, collapsibleState);
+    if (nodeId) this.command = { command: 'gitAtlas.selectNode', title: 'Select Node', arguments: [nodeId] };
   }
 }
 
@@ -56,12 +47,11 @@ export class SidebarProvider
 
   constructor(
     stateEngine: RepositoryStateEngine,
-    private readonly githubIntegration?: GithubIntegrationEngine
+    private readonly githubIntegration: GithubIntegrationEngine
   ) {
     super();
     this.register(this._onDidChangeTreeData);
 
-    // Rebuild tree when graph changes
     this.register(
       stateEngine.onDidChangeGraph((graph) => {
         this.graph = graph;
@@ -69,17 +59,7 @@ export class SidebarProvider
       })
     );
 
-    if (this.githubIntegration) {
-      this.register(
-        this.githubIntegration.onDidChangeContext(() => {
-          this._onDidChangeTreeData.fire(undefined);
-        })
-      );
-    }
-  }
-
-  refresh(): void {
-    this._onDidChangeTreeData.fire(undefined);
+    this.register(this.githubIntegration.onDidChangeContext(() => this._onDidChangeTreeData.fire(undefined)));
   }
 
   getTreeItem(element: SidebarTreeItem): SidebarTreeItem {
@@ -93,12 +73,10 @@ export class SidebarProvider
       ];
     }
 
-    // Root level — return section headers
     if (!element) {
-      return this.getRootItems();
+      return this.getRootItems(this.graph);
     }
 
-    // Children of section headers
     switch (element.sidebarKind) {
       case 'section-state':
         return this.getStateItems();
@@ -121,25 +99,21 @@ export class SidebarProvider
     }
   }
 
-  // ── Root Items ──────────────────────────────────────────────
-
-  private getRootItems(): SidebarTreeItem[] {
+  private getRootItems(graph: RepositoryGraph): SidebarTreeItem[] {
     const items = [
       new SidebarTreeItem('Current State', vscode.TreeItemCollapsibleState.Collapsed, 'section-state'),
       new SidebarTreeItem('Branches', vscode.TreeItemCollapsibleState.Collapsed, 'section-branches'),
     ];
 
-    if (this.githubIntegration) {
-      const ctx = this.githubIntegration.context;
-      if (Object.keys(ctx.pullRequests).length > 0) {
-        items.push(new SidebarTreeItem(`Pull Requests (${Object.keys(ctx.pullRequests).length})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-prs'));
-      }
-      if (ctx.issues.length > 0) {
-        items.push(new SidebarTreeItem(`Issues (${ctx.issues.length})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-issues'));
-      }
+    const ctx = this.githubIntegration.context;
+    if (Object.keys(ctx.pullRequests).length > 0) {
+      items.push(new SidebarTreeItem(`Pull Requests (${Object.keys(ctx.pullRequests).length})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-prs'));
+    }
+    if (ctx.issues.length > 0) {
+      items.push(new SidebarTreeItem(`Issues (${ctx.issues.length})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-issues'));
     }
 
-    const commitCount = this.graph!.totalCommitCount;
+  const commitCount = graph.totalCommitCount;
     const commitItem = new SidebarTreeItem(
       `Commits: ${commitCount}`,
       vscode.TreeItemCollapsibleState.None,
@@ -152,12 +126,12 @@ export class SidebarProvider
       new SidebarTreeItem('Working Directory', vscode.TreeItemCollapsibleState.Expanded, 'section-working-directory')
     );
 
-    const stashCount = this.countNodesByKind('stash');
+    const stashCount = this.getNodesByKind('stash').length;
     if (stashCount > 0) {
       items.push(new SidebarTreeItem(`Stashes (${stashCount})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-stashes'));
     }
 
-    const tagCount = this.countNodesByKind('tag');
+    const tagCount = this.getNodesByKind('tag').length;
     if (tagCount > 0) {
       items.push(new SidebarTreeItem(`Tags (${tagCount})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-tags'));
     }
@@ -166,7 +140,6 @@ export class SidebarProvider
     if (remoteNodes.length > 0) {
       items.push(new SidebarTreeItem(`Remotes (${remoteNodes.length})`, vscode.TreeItemCollapsibleState.Collapsed, 'section-remotes'));
     } else if (commitCount > 0) {
-      // If there are commits but no remotes, show Publish to GitHub button
       const publishItem = new SidebarTreeItem(
         'Publish to GitHub',
         vscode.TreeItemCollapsibleState.None,
@@ -184,14 +157,11 @@ export class SidebarProvider
     return items;
   }
 
-  // ── Current State ───────────────────────────────────────────
-
   private getStateItems(): SidebarTreeItem[] {
     if (!this.graph) return [];
 
     const items: SidebarTreeItem[] = [];
 
-    // HEAD
     const headItem = this.createInfoItem(
       this.graph.currentBranch
         ? `HEAD → ${this.graph.currentBranch}`
@@ -203,21 +173,15 @@ export class SidebarProvider
     );
     items.push(headItem);
 
-    // Repository state
-    const stateLabel = this.getStateLabel(this.graph.state);
+    const [stateLabel, icon] = STATES[this.graph.state];
     const stateItem = this.createInfoItem(stateLabel, 'repo-state');
-    stateItem.iconPath = new vscode.ThemeIcon(
-      this.getStateIcon(this.graph.state)
-    );
+    stateItem.iconPath = new vscode.ThemeIcon(icon);
     items.push(stateItem);
 
     return items;
   }
 
-  // ── GitHub ──────────────────────────────────────────────────
-
   private getPullRequestItems(): SidebarTreeItem[] {
-    if (!this.githubIntegration) return [];
     
     const prs = Object.values(this.githubIntegration.context.pullRequests);
     return prs.map((pr) => {
@@ -240,7 +204,6 @@ export class SidebarProvider
   }
 
   private getIssueItems(): SidebarTreeItem[] {
-    if (!this.githubIntegration) return [];
     
     return this.githubIntegration.context.issues.map((issue) => {
       const item = new SidebarTreeItem(
@@ -260,14 +223,11 @@ export class SidebarProvider
     });
   }
 
-  // ── Branches ────────────────────────────────────────────────
-
   private getBranchItems(): SidebarTreeItem[] {
     if (!this.graph) return [];
 
     const items: SidebarTreeItem[] = [];
 
-    // Local branches first
     const localBranches = this.getNodesByKind('branch');
     const remoteBranches = this.getNodesByKind('remote-branch');
 
@@ -287,7 +247,6 @@ export class SidebarProvider
         item.iconPath = new vscode.ThemeIcon('git-branch');
       }
 
-      // Show ahead/behind
       if (data.aheadBehind) {
         const { ahead, behind } = data.aheadBehind;
         if (ahead > 0 || behind > 0) {
@@ -296,15 +255,9 @@ export class SidebarProvider
       }
 
       item.tooltip = `Branch: ${data.name}${data.upstream ? `\nUpstream: ${data.upstream}` : ''}`;
-      item.command = {
-        command: 'gitAtlas.selectNode',
-        title: 'Select Node',
-        arguments: [node.id],
-      };
       items.push(item);
     }
 
-    // Separator
     if (remoteBranches.length > 0 && localBranches.length > 0) {
       items.push(this.createInfoItem('── Remote ──', 'separator'));
     }
@@ -318,19 +271,11 @@ export class SidebarProvider
         node.id
       );
       item.iconPath = new vscode.ThemeIcon('cloud');
-      item.command = {
-        command: 'gitAtlas.selectNode',
-        title: 'Select Node',
-        arguments: [node.id],
-      };
       items.push(item);
     }
 
     return items;
   }
-
-
-  // ── Working Directory ───────────────────────────────────────
 
   private getWorkingDirectoryItems(): SidebarTreeItem[] {
     const wd = this.getWorkingDirectoryNode();
@@ -338,41 +283,21 @@ export class SidebarProvider
 
     const items: SidebarTreeItem[] = [];
 
-    if (wd.staged.length > 0) {
-      const staged = this.createInfoItem(
-        `Staged (${wd.staged.length})`,
-        'staged'
-      );
-      staged.iconPath = new vscode.ThemeIcon('diff-added');
-      items.push(staged);
-
-      for (const file of wd.staged) {
-        const fileItem = this.createInfoItem(
-          `  ${file.path}`,
-          'file'
-        );
-        fileItem.iconPath = new vscode.ThemeIcon(this.getFileStatusIcon(file.status));
-        fileItem.description = file.status;
-        items.push(fileItem);
-      }
-    }
-
-    if (wd.modified.length > 0) {
-      const modified = this.createInfoItem(
-        `Modified (${wd.modified.length})`,
-        'modified'
-      );
-      modified.iconPath = new vscode.ThemeIcon('diff-modified');
-      items.push(modified);
-
-      for (const file of wd.modified) {
-        const fileItem = this.createInfoItem(
-          `  ${file.path}`,
-          'file'
-        );
-        fileItem.iconPath = new vscode.ThemeIcon(this.getFileStatusIcon(file.status));
-        fileItem.description = file.status;
-        items.push(fileItem);
+    for (const [kind, title, icon] of [
+      ['staged', 'Staged', 'diff-added'],
+      ['modified', 'Modified', 'diff-modified'],
+      ['conflicted', 'Conflicted', 'warning'],
+    ] as const) {
+      const files = wd[kind];
+      if (!files.length) continue;
+      const group = this.createInfoItem(`${title} (${files.length})`, kind);
+      group.iconPath = new vscode.ThemeIcon(icon);
+      items.push(group);
+      for (const file of files) {
+        const item = this.createInfoItem('  ' + file.path, 'file');
+        item.iconPath = new vscode.ThemeIcon(this.getFileStatusIcon(file.status));
+        item.description = file.status;
+        items.push(item);
       }
     }
 
@@ -398,8 +323,6 @@ export class SidebarProvider
     return items;
   }
 
-  // ── Stashes ─────────────────────────────────────────────────
-
   private getStashItems(): SidebarTreeItem[] {
     if (!this.graph) return [];
 
@@ -413,16 +336,9 @@ export class SidebarProvider
       );
       item.description = `stash@{${data.index}}`;
       item.iconPath = new vscode.ThemeIcon('archive');
-      item.command = {
-        command: 'gitAtlas.selectNode',
-        title: 'Select Node',
-        arguments: [node.id],
-      };
       return item;
     });
   }
-
-  // ── Tags ────────────────────────────────────────────────────
 
   private getTagItems(): SidebarTreeItem[] {
     if (!this.graph) return [];
@@ -440,16 +356,9 @@ export class SidebarProvider
       if (data.message) {
         item.tooltip = data.message;
       }
-      item.command = {
-        command: 'gitAtlas.selectNode',
-        title: 'Select Node',
-        arguments: [node.id],
-      };
       return item;
     });
   }
-
-  // ── Remotes ─────────────────────────────────────────────────
 
   private getRemoteItems(): SidebarTreeItem[] {
     const remoteNames = this.getRemoteNames();
@@ -460,23 +369,12 @@ export class SidebarProvider
     });
   }
 
-  // ── Helpers ─────────────────────────────────────────────────
-
   private createInfoItem(label: string, kind: string): SidebarTreeItem {
     return new SidebarTreeItem(
       label,
       vscode.TreeItemCollapsibleState.None,
       kind
     );
-  }
-
-  private countNodesByKind(kind: string): number {
-    if (!this.graph) return 0;
-    let count = 0;
-    for (const node of this.graph.nodes.values()) {
-      if (node.kind === kind) count++;
-    }
-    return count;
   }
 
   private getNodesByKind(kind: string): GraphNode[] {
@@ -496,44 +394,7 @@ export class SidebarProvider
   }
 
   private getRemoteNames(): string[] {
-    if (!this.graph) return [];
-    const remotes = new Set<string>();
-    for (const node of this.graph.nodes.values()) {
-      if (node.kind === 'remote-branch') {
-        const data = node.data as BranchNodeData;
-        const remoteName = data.name.split('/')[0];
-        if (remoteName) remotes.add(remoteName);
-      }
-    }
-    return Array.from(remotes);
-  }
-
-  private getStateLabel(state: string): string {
-    switch (state) {
-      case 'clean': return '✓ Clean';
-      case 'dirty': return '● Uncommitted changes';
-      case 'merging': return '⚡ Merge in progress';
-      case 'rebasing': return '⚡ Rebase in progress';
-      case 'cherry-picking': return '⚡ Cherry-pick in progress';
-      case 'reverting': return '⚡ Revert in progress';
-      case 'bisecting': return '⚡ Bisect in progress';
-      default: return state;
-    }
-  }
-
-  private getStateIcon(state: string): string {
-    switch (state) {
-      case 'clean': return 'pass-filled';
-      case 'dirty': return 'circle-filled';
-      case 'merging':
-      case 'rebasing':
-      case 'cherry-picking':
-      case 'reverting':
-      case 'bisecting':
-        return 'warning';
-      default:
-        return 'info';
-    }
+    return this.graph?.remotes.map(remote => remote.name) ?? [];
   }
 
   private getFileStatusIcon(status: string): string {

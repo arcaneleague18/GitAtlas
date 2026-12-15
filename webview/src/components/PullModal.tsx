@@ -1,14 +1,3 @@
-/**
- * PullModal — Modal dialog for pulling from remote repository.
- *
- * Allows users to:
- * - Select a specific remote branch to pull into the current branch
- * - Or select the "Pull from all branches" option to fetch and sync all tracking branches
- * - Choose the remote (e.g. origin, upstream)
- * - Toggle --rebase and --autostash options
- * - View a live Git command preview before executing
- */
-
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useGraphStore } from '../store/graph.store';
@@ -30,14 +19,12 @@ interface PullModalProps {
 export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
   const { currentBranch, remotes, graphNodes } = useGraphStore();
 
-  // Mode: 'branch' (single branch) vs 'all' (all branches)
   const [mode, setMode] = useState<'branch' | 'all'>('branch');
   const [selectedRemote, setSelectedRemote] = useState<string>('origin');
   const [selectedBranch, setSelectedBranch] = useState<string>('');
   const [rebase, setRebase] = useState<boolean>(false);
   const [autostash, setAutostash] = useState<boolean>(false);
 
-  // Available remote names
   const remoteNames = useMemo(() => {
     if (remotes && remotes.length > 0) {
       return remotes.map((r) => r.name);
@@ -45,7 +32,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     return ['origin'];
   }, [remotes]);
 
-  // Set default remote on open
   useEffect(() => {
     if (isOpen) {
       if (remoteNames.includes('origin')) {
@@ -56,7 +42,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     }
   }, [isOpen, remoteNames]);
 
-  // Available branches for the selected remote
   const availableBranches = useMemo(() => {
     const branchesMap = new Map<string, { name: string; hasRemote: boolean; isCurrent: boolean }>();
 
@@ -86,7 +71,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
       }
     }
 
-    // Ensure currentBranch is in the list
     if (currentBranch && !branchesMap.has(currentBranch)) {
       branchesMap.set(currentBranch, {
         name: currentBranch,
@@ -97,7 +81,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
 
     const list = Array.from(branchesMap.values());
 
-    // Sort: current branch first, then main/master/develop, then alphabetical
     return list.sort((a, b) => {
       if (a.isCurrent) return -1;
       if (b.isCurrent) return 1;
@@ -110,7 +93,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     });
   }, [graphNodes, selectedRemote, currentBranch]);
 
-  // Default selected branch
   useEffect(() => {
     if (isOpen) {
       if (currentBranch && availableBranches.some((b) => b.name === currentBranch)) {
@@ -123,7 +105,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     }
   }, [isOpen, currentBranch, availableBranches]);
 
-  // Handle submit
   const handleExecute = useCallback(() => {
     onPull({
       remote: selectedRemote,
@@ -135,7 +116,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     onClose();
   }, [onPull, onClose, selectedRemote, selectedBranch, mode, rebase, autostash]);
 
-  // Keyboard navigation (Escape to close, Enter to submit)
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -154,7 +134,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, handleExecute]);
 
-  // Generated command preview
   const commandPreview = useMemo(() => {
     if (mode === 'all') {
       let cmd = 'git fetch --all --prune && git pull --all';
@@ -187,7 +166,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header */}
           <div className="pull-modal-header">
             <div className="pull-modal-title-group">
               <div className="pull-modal-icon">↓</div>
@@ -208,9 +186,7 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
             </button>
           </div>
 
-          {/* Body */}
           <div className="pull-modal-body">
-            {/* Context Banner */}
             <div className="pull-modal-context-banner">
               <div className="pull-modal-context-item">
                 <span>Active Branch:</span>
@@ -228,7 +204,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
               </div>
             </div>
 
-            {/* Mode Selector */}
             <div className="pull-modal-mode-grid">
               <button
                 type="button"
@@ -259,7 +234,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
               </button>
             </div>
 
-            {/* Branch Selection Fields (when mode === 'branch') */}
             {mode === 'branch' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {remoteNames.length > 1 && (
@@ -311,7 +285,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
               </div>
             )}
 
-            {/* Pull Options */}
             <div className="pull-modal-options-group">
               <label className="pull-modal-checkbox-row">
                 <input
@@ -346,7 +319,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
               </label>
             </div>
 
-            {/* Command Preview */}
             <div className="pull-modal-command-box">
               <span className="pull-modal-command-label">Git Command Preview</span>
               <div className="pull-modal-command-code">
@@ -356,7 +328,6 @@ export function PullModal({ isOpen, onClose, onPull }: PullModalProps) {
             </div>
           </div>
 
-          {/* Footer */}
           <div className="pull-modal-footer">
             <button
               type="button"

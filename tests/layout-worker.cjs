@@ -1,12 +1,10 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const esbuild = require('esbuild');
 
 async function loadScheduler() {
   const workers = [];
-  globalThis.__LayoutTestWorker = class {
+  class Worker {
     constructor() { workers.push(this); this.requests = []; }
     postMessage(request) { this.requests.push(request); }
     terminate() { this.terminated = true; }
@@ -18,17 +16,13 @@ async function loadScheduler() {
       } } });
     }
   };
-  const result = await esbuild.build({
-    entryPoints: ['webview/src/layouts/async-layout.ts'], bundle: true, write: false, platform: 'node', format: 'cjs',
+  const { computeLayoutAsync } = await load('webview/src/layouts/async-layout.ts', {}, {
+    mocks: { 'layout-worker': Worker },
     plugins: [{ name: 'mock-worker', setup(build) {
-      build.onResolve({ filter: /\?worker&inline$/ }, () => ({ path: 'worker', namespace: 'mock' }));
-      build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export default globalThis.__LayoutTestWorker;' }));
+      build.onResolve({ filter: /\?worker&inline$/ }, () => ({ path: 'layout-worker', external: true }));
     } }],
   });
-  const mod = new Module(path.resolve('worker-test.cjs'));
-  mod.paths = module.paths;
-  mod._compile(result.outputFiles[0].text, path.resolve('worker-test.cjs'));
-  return { compute: mod.exports.computeLayoutAsync, workers };
+  return { compute: computeLayoutAsync, workers };
 }
 
 const nodes = [{ id: 'a', position: { x: 0, y: 0 }, data: { message: 'before' } }];

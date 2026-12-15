@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { readSseData } from '../utils/sse.js';
 import { TOOL_DEFINITIONS } from './tools.js';
-import { checkCancelled, type ModelAdapter, type ToolCall } from './types.js';
+import { checkCancelled } from '../utils/cancellation.js';
+import type { ModelAdapter, ToolCall } from './types.js';
 
 export function nativeAdapter(model: vscode.LanguageModelChat): ModelAdapter {
   return async (messages, signal, onText) => {

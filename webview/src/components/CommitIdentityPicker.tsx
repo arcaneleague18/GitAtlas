@@ -1,6 +1,7 @@
+import { useVSCodeMessage } from '../hooks/useVSCodeMessage';
 import { useEffect, useState } from 'react';
 import { postMessage } from '../vscode';
-import type { ExtensionToWebviewMessage, GitIdentity, GitIdentityProfile } from '../types';
+import type { GitIdentity, GitIdentityProfile } from '../types';
 
 interface Props {
   onChange: (profile: GitIdentityProfile | undefined) => void;
@@ -18,28 +19,23 @@ export function CommitIdentityPicker({ onChange, disabled }: Props) {
   const [saveStatus, setSaveStatus] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    const receive = (event: MessageEvent<ExtensionToWebviewMessage>) => {
-      const message = event.data;
-      if (message.type === 'identities-update') {
-        setProfiles(message.profiles);
-        setConfigured(message.configured);
-        setSelectedId(message.selectedProfileId);
-        onChange(message.profiles.find(profile => profile.id === message.selectedProfileId));
-        const saved = message.profiles.find(profile => profile.id === message.selectedProfileId);
-        if (saved) setDraft(saved);
-      } else if (message.type === 'identity-result') {
-        setError(message.error || '');
-        if (!message.success || message.message) {
-          setIsSaving(false);
-          setSaveStatus(message.message || '');
-        }
+  useVSCodeMessage(message => {
+    if (message.type === 'identities-update') {
+      setProfiles(message.profiles);
+      setConfigured(message.configured);
+      setSelectedId(message.selectedProfileId);
+      const saved = message.profiles.find(profile => profile.id === message.selectedProfileId);
+      onChange(saved);
+      if (saved) setDraft(saved);
+    } else if (message.type === 'identity-result') {
+      setError(message.error || '');
+      if (!message.success || message.message) {
+        setIsSaving(false);
+        setSaveStatus(message.message || '');
       }
-    };
-    window.addEventListener('message', receive);
-    postMessage({ type: 'request-identities' });
-    return () => window.removeEventListener('message', receive);
-  }, [onChange]);
+    }
+  });
+  useEffect(() => postMessage({ type: 'request-identities' }), []);
 
   const selected = profiles.find(profile => profile.id === selectedId);
   const validDraft = draft.name.trim() && draft.email.trim();

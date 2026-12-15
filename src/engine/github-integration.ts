@@ -1,22 +1,22 @@
-/**
- * GitHub Integration Engine — bridges the local Git state with GitHub remote data.
- */
-
 import * as vscode from 'vscode';
-import { GithubService } from '../services/github.service.js';
-import { RepositoryStateEngine } from './state-engine.js';
+import type { GithubService } from '../services/github.service.js';
+import type { RepositoryStateEngine } from './state-engine.js';
 import { DisposableBase } from '../utils/disposable.js';
 import type { GitHubContext } from './types.js';
 
-export class GithubIntegrationEngine extends DisposableBase {
-  private _onDidChangeContext = new vscode.EventEmitter<GitHubContext>();
-  public readonly onDidChangeContext = this._onDidChangeContext.event;
+const REFRESH_MS = 60_000;
 
-  private currentContext: GitHubContext = {
-    pullRequests: {},
-    issues: [],
-    commitStatuses: {},
-  };
+function emptyContext(): GitHubContext {
+  return { pullRequests: {}, issues: [], commitStatuses: {} };
+}
+
+export class GithubIntegrationEngine extends DisposableBase {
+  private readonly _onDidChangeContext = new vscode.EventEmitter<GitHubContext>();
+  readonly onDidChangeContext = this._onDidChangeContext.event;
+  private currentContext = emptyContext();
+  private authPrompted = false;
+  private updating = false;
+  private lastUpdate = 0;
 
   constructor(
     private readonly githubService: GithubService,
@@ -29,98 +29,54 @@ export class GithubIntegrationEngine extends DisposableBase {
     );
     // Unchanged local snapshots no longer emit graph events. Keep remote CI,
     // PRs and issues fresh independently of local repository activity.
-    const timer = setInterval(() => void this.updateGithubContext(), 60000);
+    const timer = setInterval(() => void this.updateGithubContext(), REFRESH_MS);
     this.register({ dispose: () => clearInterval(timer) });
   }
 
-  private authPrompted = false;
-
-  /**
-   * Called automatically when the local Git Atlas Graph updates.
-   * Fetches latest GitHub data and emits it to the webview.
-   */
-  private updating = false;
-  private lastUpdate = 0;
-
-  private async updateGithubContext(force = false) {
-    if (this.updating || (!force && Date.now() - this.lastUpdate < 60000)) return;
+  private async updateGithubContext() {
+    if (this.updating || Date.now() - this.lastUpdate < REFRESH_MS) return;
     this.updating = true;
+    this.lastUpdate = Date.now();
     try {
-      await this.fetchGithubContext();
-      this.lastUpdate = Date.now();
+      this.currentContext = await this.fetchGithubContext();
+      this._onDidChangeContext.fire(this.currentContext);
     } catch (err) {
-      console.error('[GithubIntegrationEngine] Failed to initialize context', err);
+      console.error('[GithubIntegrationEngine] Failed to update context', err);
     } finally {
       this.updating = false;
     }
   }
 
-  private async fetchGithubContext() {
-    // Only prompt for auth once per session
+  private async fetchGithubContext(): Promise<GitHubContext> {
     const shouldPrompt = !this.authPrompted;
     this.authPrompted = true;
-
-    // Only fetch if we have an initialized github session
-    const initialized = await this.githubService.initialize(shouldPrompt);
-    if (!initialized) return;
-
+    if (!await this.githubService.initialize(shouldPrompt)) return emptyContext();
     const graph = this.stateEngine.graph;
-    if (!graph) return;
+    if (!graph) return emptyContext();
 
-    try {
-      // 1. Fetch Issues
-      const issues = await this.githubService.getIssues();
-      this.currentContext.issues = issues;
+    const [issues, prs] = await Promise.all([
+      this.githubService.getIssues(),
+      this.githubService.getPullRequests(),
+    ]);
+    const pullRequests = Object.fromEntries(prs.map(pr => [pr.headBranch, pr]));
 
-      // 2. Fetch Pull Requests
-      const prs = await this.githubService.getPullRequests();
-      this.currentContext.pullRequests = {};
-      for (const pr of prs) {
-        // We key PRs by the head branch name for easy matching against local branches
-        this.currentContext.pullRequests[pr.headBranch] = pr;
-      }
-
-      // 3. Fetch CI Statuses for the HEAD commit and recent branches
-      // To avoid rate limits, we only fetch status for the current HEAD and 
-      // the tips of branches that have an associated PR.
-      const commitHashesToFetch = new Set<string>();
-
-      if (graph.headHash) commitHashesToFetch.add(graph.headHash);
-
-      // Find branch nodes that match PRs
-      for (const [nodeId, node] of graph.nodes.entries()) {
-        if (node.kind === 'branch' || node.kind === 'remote-branch') {
-          const branchName = node.label.replace('origin/', '');
-          if (this.currentContext.pullRequests[branchName]) {
-            // Find the target commit hash for this branch
-            const commitEdge = graph.edges.find(e => e.source === nodeId && e.kind === 'branch-tip');
-            if (commitEdge) {
-              commitHashesToFetch.add(commitEdge.target);
-            }
-          }
-        }
-      }
-
-      this.currentContext.commitStatuses = {};
-      for (const hash of commitHashesToFetch) {
-        const status = await this.githubService.getCommitStatus(hash);
-        if (status) {
-          this.currentContext.commitStatuses[hash] = status;
-        }
-      }
-
-      // Emit to listeners (e.g. SidebarProvider, GraphPanelProvider)
-      this._onDidChangeContext.fire(this.currentContext);
-    } catch (err) {
-      console.error('[GithubIntegrationEngine] Failed to update context', err);
+    // Limit API requests to HEAD and branch tips with open pull requests.
+    const hashes = new Set<string>();
+    if (graph.headHash) hashes.add(graph.headHash);
+    for (const edge of graph.edges) {
+      if (edge.kind !== 'branch-tip') continue;
+      const node = graph.nodes.get(edge.source);
+      if (!node) continue;
+      const branch = node.kind === 'remote-branch' ? node.label.replace(/^[^/]+\//, '') : node.label;
+      if (Object.hasOwn(pullRequests, branch)) hashes.add(edge.target);
     }
-  }
 
-  /**
-   * Allow forcing an update, e.g., if the user manually authenticates.
-   */
-  public async forceUpdate() {
-    await this.updateGithubContext(true);
+    const commitStatuses: GitHubContext['commitStatuses'] = {};
+    for (const hash of hashes) {
+      const status = await this.githubService.getCommitStatus(hash);
+      if (status) commitStatuses[hash] = status;
+    }
+    return { issues, pullRequests, commitStatuses };
   }
 
   public get context(): GitHubContext {

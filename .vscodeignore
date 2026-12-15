@@ -4,6 +4,7 @@ node_modules/**
 webview/**
 src/**
 tests/**
+docs/**
 .github/**
 .gitignore
 esbuild.js

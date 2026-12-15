@@ -1,18 +1,8 @@
-/**
- * Main entry point for the Git Atlas webview.
- *
- * Mounts the React app and imports the design system styles.
- * Checks window.__GITVIS_VIEW__ to determine which app to render:
- * - 'ai' → AI Assistant chat interface
- * - default → Graph visualization
- */
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { AiAssistantApp } from './AiAssistantApp';
 
-// Design system
 import './styles/index.css';
 import './styles/graph.css';
 import './styles/nodes.css';

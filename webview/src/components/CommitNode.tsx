@@ -1,63 +1,22 @@
-/**
- * CommitNode — Custom React Flow node for Git commits.
- *
- * Features:
- * - Circular indicator with branch color
- * - Abbreviated hash + first line of commit message
- * - HEAD indicator (pulsing ring animation)
- * - Current branch highlight
- * - Hover tooltip with full details
- * - Branch and tag badges
- * - Performance: wrapped in React.memo
- */
-
+import { COMMIT_CENTER_X } from '../layouts/dimensions';
 import React, { useState, useCallback } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import { motion } from 'framer-motion';
 import { useGraphStore } from '../store/graph.store';
-import type { GitHubPullRequest } from '../types';
-
-interface CommitNodeDataType {
-  kind: 'commit';
-  hash: string;
-  shortHash: string;
-  message: string;
-  author: string;
-  authorEmail: string;
-  timestamp: number;
-  parentHashes: readonly string[];
-  branches: readonly string[];
-  tags: readonly string[];
-  filesChanged: number;
-  color: string;
-  isHead: boolean;
-  isCurrentBranch: boolean;
-  isSelected: boolean;
-  isOrphaned: boolean;
-}
+import type { CommitCard } from '../store/flow-graph';
+import { translucent } from '../store/branch-colors';
+import { getTimeAgo, getCommitGitHub } from '../commit-display';
 
 function CommitNodeComponent({ id, data }: NodeProps) {
   const [showTooltip, setShowTooltip] = useState(false);
-  const nodeData = data as unknown as CommitNodeDataType;
-  
-  // Only get the action count if this node is selected
-  const validActionsCount = useGraphStore((state) => 
-    state.selectedNodeId === id ? state.validActions.length : 0
-  );
-
+  const nodeData = data as unknown as CommitCard;
+  const selected = useGraphStore(state => state.selectedNodeId === id);
+  const validActionsCount = useGraphStore(state => selected ? state.validActions.length : 0);
   const marked = useGraphStore(state => state.lostSelection?.has(id));
-  const githubContext = useGraphStore((state) => state.githubContext);
-  const ciStatus = githubContext?.commitStatuses[nodeData.hash];
-  
-  const prs: GitHubPullRequest[] = [];
-  if (githubContext?.pullRequests) {
-    for (const branch of nodeData.branches) {
-      const branchName = branch.replace('origin/', '');
-      const pr = githubContext.pullRequests[branchName];
-      if (pr && !prs.some(p => p.number === pr.number)) prs.push(pr);
-    }
-  }
+  const githubContext = useGraphStore(state => state.githubContext);
+  const legend = useGraphStore(state => state.branchColors);
+  const { ciStatus, prs } = getCommitGitHub(githubContext, nodeData.hash, nodeData.branches);
 
   const handleMouseEnter = useCallback(() => setShowTooltip(true), []);
   const handleMouseLeave = useCallback(() => setShowTooltip(false), []);
@@ -66,7 +25,7 @@ function CommitNodeComponent({ id, data }: NodeProps) {
 
   return (
     <motion.div
-      className={`commit-node ${marked ? 'marked-for-deletion' : ''} ${nodeData.isSelected ? 'selected' : ''} ${nodeData.isOrphaned ? 'orphaned' : ''} ${nodeData.isHead ? 'is-head' : ''}`}
+      className={`commit-node ${marked ? 'marked-for-deletion' : ''} ${selected ? 'selected' : ''} ${nodeData.isOrphaned ? 'orphaned' : ''} ${nodeData.isHead ? 'is-head' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       initial={{ opacity: 0, scale: 0.8 }}
@@ -74,7 +33,6 @@ function CommitNodeComponent({ id, data }: NodeProps) {
       transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
       layout
     >
-      {/* Input handle (from children) */}
       <Handle
         type="target"
         position={Position.Top}
@@ -83,11 +41,10 @@ function CommitNodeComponent({ id, data }: NodeProps) {
           border: 'none',
           width: 1,
           height: 1,
-          left: 26,
+          left: COMMIT_CENTER_X,
         }}
       />
 
-      {/* Commit circle with branch color */}
       <div
         className={`commit-circle ${nodeData.isHead ? 'is-head' : ''}`}
         style={{ backgroundColor: nodeData.color }}
@@ -95,7 +52,6 @@ function CommitNodeComponent({ id, data }: NodeProps) {
         {nodeData.shortHash.substring(0, 3)}
       </div>
 
-      {/* Content */}
       <div className="commit-content">
         <div className="commit-message">{nodeData.message}</div>
         <div className="commit-meta">
@@ -108,7 +64,6 @@ function CommitNodeComponent({ id, data }: NodeProps) {
           )}
         </div>
 
-        {/* GitHub Badges */}
         {(ciStatus || prs.length > 0) && (
           <div className="github-badges">
             {ciStatus && (
@@ -124,22 +79,21 @@ function CommitNodeComponent({ id, data }: NodeProps) {
           </div>
         )}
 
-        {/* Branch and tag badges */}
         {(nodeData.branches.length > 0 || nodeData.tags.length > 0) && (
           <div className="branch-labels">
             {nodeData.branches.map((branch) => {
-              const bColor = useGraphStore.getState().branchColors?.find(b => b.name === branch)?.color || nodeData.color;
-              const isCurrent = nodeData.isCurrentBranch && branch === nodeData.branches[0];
-              const isRemote = branch.includes('/');
-              
+              const badge = legend.find(b => b.name === branch);
+              const bColor = badge?.color ?? nodeData.color;
+              const isCurrent = badge?.isCurrent;
+              const isRemote = badge?.isRemote ?? true;
               return (
                 <span
                   key={branch}
                   className={`branch-badge ${isCurrent ? 'current' : isRemote ? 'remote' : 'local'}`}
                   style={{
-                    backgroundColor: `${bColor}26`, // 15% opacity hex
+                    backgroundColor: translucent(bColor, 15),
                     color: bColor,
-                    borderColor: `${bColor}4d`, // 30% opacity hex
+                    borderColor: translucent(bColor, 30),
                   }}
                 >
                   <span className="branch-badge-icon">
@@ -159,7 +113,6 @@ function CommitNodeComponent({ id, data }: NodeProps) {
         )}
       </div>
 
-      {/* Output handle (to parents) */}
       <Handle
         type="source"
         position={Position.Bottom}
@@ -168,11 +121,10 @@ function CommitNodeComponent({ id, data }: NodeProps) {
           border: 'none',
           width: 1,
           height: 1,
-          left: 26,
+          left: COMMIT_CENTER_X,
         }}
       />
 
-      {/* Hover Tooltip */}
       {showTooltip && (
         <div className="node-tooltip">
           <div className="tooltip-row">
@@ -230,22 +182,6 @@ function CommitNodeComponent({ id, data }: NodeProps) {
       )}
     </motion.div>
   );
-}
-
-/**
- * Format a unix timestamp as a human-readable relative time.
- */
-function getTimeAgo(unixTimestamp: number): string {
-  const now = Math.floor(Date.now() / 1000);
-  const diff = now - unixTimestamp;
-
-  if (diff < 60) return 'just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
-  if (diff < 31536000) return `${Math.floor(diff / 2592000)}mo ago`;
-  return `${Math.floor(diff / 31536000)}y ago`;
 }
 
 export const CommitNode = React.memo(CommitNodeComponent);

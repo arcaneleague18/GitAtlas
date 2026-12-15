@@ -270,54 +270,6 @@
   font-size: 9px;
 }
 
-/* ── Standalone Branch Label Node ──────────────────────────── */
-.branch-label-node {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-full);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all var(--duration-normal) var(--ease-out);
-  white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-}
-
-.branch-label-node:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
-}
-
-.branch-label-node.local-branch {
-  background: rgba(88, 166, 255, 0.12);
-  color: var(--branch-blue);
-  border: 1.5px solid rgba(88, 166, 255, 0.3);
-}
-
-.branch-label-node.current-branch {
-  background: rgba(63, 185, 80, 0.12);
-  color: var(--branch-green);
-  border: 1.5px solid rgba(63, 185, 80, 0.3);
-}
-
-.branch-label-node.remote-branch {
-  background: rgba(139, 148, 158, 0.08);
-  color: var(--text-secondary);
-  border: 1.5px solid rgba(139, 148, 158, 0.2);
-}
-
-.branch-label-node.tag-label {
-  background: rgba(210, 153, 34, 0.1);
-  color: var(--branch-yellow);
-  border: 1.5px solid rgba(210, 153, 34, 0.25);
-}
-
-.branch-label-icon {
-  font-size: var(--text-sm);
-}
-
 /* ── Tooltip ───────────────────────────────────────────────── */
 .node-tooltip {
   position: absolute;
@@ -1343,6 +1295,11 @@
 
 .file-search-commit {
   display: grid;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: left;
   grid-template-columns: 60px 1fr auto auto;
   gap: 8px;
   align-items: center;
@@ -1354,7 +1311,12 @@
   transition: all var(--duration-fast) var(--ease-out);
 }
 
-.file-search-commit:hover {
+.file-search-commit:disabled {
+  cursor: default;
+  opacity: .7;
+}
+
+.file-search-commit:enabled:hover {
   background: var(--bg-hover);
   border-left-color: var(--border-accent);
 }
@@ -1364,7 +1326,7 @@
   border-left-color: var(--border-accent);
 }
 
-.file-search-commit:active {
+.file-search-commit:enabled:active {
   background: rgba(88, 166, 255, 0.25);
 }
 
@@ -1376,7 +1338,7 @@
   transition: color var(--duration-fast) var(--ease-out);
 }
 
-.file-search-commit:hover .file-search-commit-hash,
+.file-search-commit:enabled:hover .file-search-commit-hash,
 .file-search-commit.selected .file-search-commit-hash {
   text-decoration: underline;
   color: var(--link-hover, #79c0ff);

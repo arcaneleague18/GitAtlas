@@ -235,3 +235,15 @@
   transform: none !important;
   cursor: not-allowed !important;
 }
+
+.tag-options { display: grid; gap: 8px; font-size: 12px; }
+.tag-options :is(select, input, strong) {
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+}
+.tag-options strong { justify-self: start; font-weight: 600; }
+.tag-options strong.danger { color: var(--text-danger); background: rgba(248, 81, 73, .1); }

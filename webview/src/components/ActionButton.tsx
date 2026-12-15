@@ -1,61 +1,23 @@
-/**
- * ActionButton — Styled button for a Git action in the Inspector panel.
- *
- * Features:
- * - Icon mapping per action kind
- * - Danger variant with red gradient for destructive actions
- * - Disabled state with tooltip explaining why
- * - Hover micro-animation (lift + glow)
- */
-
 import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import type { ValidAction, EdgeKind } from '../types';
+import type { ValidAction, ActionKind, ActionArgs } from '../types';
+
+import { ACTION_ICONS } from './action-preview';
 
 interface ActionButtonProps {
   action: ValidAction;
-  onAction: (kind: EdgeKind, args?: any) => void;
+  onAction: (kind: ActionKind, args?: ActionArgs) => void;
 }
-
-const ACTION_ICONS: Record<string, string> = {
-  switch: '↗',
-  branch: '⎇',
-  tag: '🏷',
-  'create-tag': '🏷',
-  'push-tag': '↑',
-  'delete-tag': '✕',
-  'delete-remote-tag': '✕',
-  merge: '⤵',
-  rebase: '⤴',
-  'cherry-pick': '🍒',
-  reset: '⟲',
-  push: '↑',
-  pull: '↓',
-  fetch: '↓',
-  commit: '✓',
-  'delete-branch': '✕',
-  stash: '📦',
-  'apply-stash': '📤',
-  'pop-stash': '📤',
-  'rebase-continue': '►',
-  'rebase-skip': '»',
-  'rebase-abort': '✕',
-  'rebase-interactive': '⚙',
-  'create-tracking-branch': '⎇',
-};
 
 function ActionButtonComponent({ action, onAction }: ActionButtonProps) {
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const isPushDropdown = action.kind === 'push';
-  const tagList: string[] = action.args?.tags || [];
-  const hasTagDropdown =
-    (action.kind === 'create-tag' || action.kind === 'tag') &&
-    (action.args?.hasTags === true || tagList.length > 0);
+  const tagList: readonly string[] = action.args?.tags || [];
+  const hasTagDropdown = action.kind === 'create-tag' && tagList.length > 0;
   const hasDropdown = isPushDropdown || hasTagDropdown;
 
-  // Close dropdown on outside click
   useEffect(() => {
     if (!showDropdown) return;
     const handleOutsideClick = (e: MouseEvent) => {
@@ -72,21 +34,21 @@ function ActionButtonComponent({ action, onAction }: ActionButtonProps) {
     if (hasDropdown) {
       setShowDropdown((prev) => !prev);
     } else {
-      onAction(action.kind);
+      onAction(action.kind, action.args);
     }
   }, [action, onAction, hasDropdown]);
 
   const handleDropdownSelect = useCallback(
-    (mode: string, e: React.MouseEvent) => {
+    (mode: NonNullable<ActionArgs['pushMode']>, e: React.MouseEvent) => {
       e.stopPropagation();
       setShowDropdown(false);
-      onAction(action.kind, { pushMode: mode });
+      onAction(action.kind, { ...action.args, pushMode: mode });
     },
     [action, onAction]
   );
 
   const handleTagDropdownSelect = useCallback(
-    (targetKind: EdgeKind, e: React.MouseEvent) => {
+    (targetKind: ActionKind, e: React.MouseEvent) => {
       e.stopPropagation();
       setShowDropdown(false);
       onAction(targetKind, { tags: tagList, defaultTag: tagList[0] });

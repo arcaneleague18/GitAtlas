@@ -1,16 +1,4 @@
-/**
- * AiAssistantApp — Chat interface for the AI assistant sidebar.
- *
- * Features:
- * - Streaming message display with typing animation
- * - Markdown rendering for AI responses
- * - Chat history with user/assistant bubbles
- * - Tool call confirmation cards with reason display
- * - Input area with submit on Enter
- * - Clear chat button
- * - Premium dark-mode design
- */
-
+import type { ChatReply, ModelInfo, ToolCallData } from '../../src/shared/chat';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { postMessage } from './vscode';
 import { ChatMarkdown } from './components/ChatMarkdown';
@@ -25,75 +13,36 @@ interface ChatMessage {
   toolResult?: { success: boolean; output: string };
 }
 
-interface ToolCallData {
-  id: string;
-  name: string;
-  args: Record<string, any>;
-  reason: string;
-  isDangerous: boolean;
-}
-
-// Human-readable labels for tool names
-const TOOL_LABELS: Record<string, string> = {
-  switch: 'Switch',
-  create_branch: 'Create Branch',
-  delete_branch: 'Delete Branch',
-  merge: 'Merge',
-  rebase: 'Rebase',
-  cherry_pick: 'Cherry Pick',
-  revert: 'Revert',
-  reset: 'Reset',
-  create_tag: 'Create Tag',
-  delete_tag: 'Delete Tag',
-  delete_commit: 'Delete Commit',
-  reword_commit: 'Reword Commit',
-  push: 'Push',
-  fetch_remote: 'Fetch',
-  commit: 'Commit',
-  stage_files: 'Stage Files',
-  unstage_files: 'Unstage Files',
-  discard_changes: 'Discard Changes',
-  purge_file_from_history: 'Purge File from History',
-  create_stash: 'Stash',
-  apply_stash: 'Apply Stash',
-  pop_stash: 'Pop Stash',
-  drop_stash: 'Drop Stash',
-  get_status: 'Get Status',
-  get_log: 'Get Log',
-  get_diff: 'Get Diff',
+const TOOLS: Record<ToolCallData['name'], [string, string]> = {
+  switch: ['🔀', 'Switch'],
+  create_branch: ['🌿', 'Create Branch'],
+  delete_branch: ['🗑️', 'Delete Branch'],
+  merge: ['🔗', 'Merge'],
+  rebase: ['📐', 'Rebase'],
+  cherry_pick: ['🍒', 'Cherry Pick'],
+  revert: ['↩️', 'Revert'],
+  reset: ['⚠️', 'Reset'],
+  create_tag: ['🏷️', 'Create Tag'],
+  delete_tag: ['🗑️', 'Delete Tag'],
+  delete_commit: ['💀', 'Delete Commit'],
+  reword_commit: ['✏️', 'Reword Commit'],
+  push: ['⬆️', 'Push'],
+  fetch_remote: ['⬇️', 'Fetch'],
+  commit: ['💾', 'Commit'],
+  stage_files: ['📋', 'Stage Files'],
+  unstage_files: ['📄', 'Unstage Files'],
+  discard_changes: ['🚮', 'Discard Changes'],
+  purge_file_from_history: ['🛡️', 'Purge File from History'],
+  create_stash: ['📦', 'Stash'],
+  apply_stash: ['📤', 'Apply Stash'],
+  pop_stash: ['📤', 'Pop Stash'],
+  drop_stash: ['🗑️', 'Drop Stash'],
+  get_status: ['📊', 'Get Status'],
+  get_log: ['📜', 'Get Log'],
+  get_diff: ['📝', 'Get Diff'],
 };
 
-const TOOL_ICONS: Record<string, string> = {
-  switch: '🔀',
-  create_branch: '🌿',
-  delete_branch: '🗑️',
-  merge: '🔗',
-  rebase: '📐',
-  cherry_pick: '🍒',
-  revert: '↩️',
-  reset: '⚠️',
-  create_tag: '🏷️',
-  delete_tag: '🗑️',
-  delete_commit: '💀',
-  reword_commit: '✏️',
-  push: '⬆️',
-  fetch_remote: '⬇️',
-  commit: '💾',
-  stage_files: '📋',
-  unstage_files: '📄',
-  discard_changes: '🚮',
-  purge_file_from_history: '🛡️',
-  create_stash: '📦',
-  apply_stash: '📤',
-  pop_stash: '📤',
-  drop_stash: '🗑️',
-  get_status: '📊',
-  get_log: '📜',
-  get_diff: '📝',
-};
-
-/** Format tool args for display (excluding 'reason') */
-function formatToolArgs(args: Record<string, any>): [string, string][] {
+function formatToolArgs(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args)
     .filter(([key]) => key !== 'reason')
     .map(([key, value]) => [
@@ -106,36 +55,23 @@ export function AiAssistantApp() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [modelInfo, setModelInfo] = useState<{
-    provider: string;
-    model: string;
-    selectedModelId?: string;
-    availableModels?: { id: string; name: string; vendor: string; family: string }[];
-  } | null>(null);
+  const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [showModelPicker, setShowModelPicker] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const streamBufferRef = useRef('');
   const activeRunRef = useRef<string | null>(null);
   const clearedRef = useRef(false);
 
-  // Scroll to bottom when messages change
   useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
-    return () => clearTimeout(timeoutId);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
-
-  // Listen for messages from the extension
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
+    const handleMessage = (event: MessageEvent<ChatReply>) => {
       const message = event.data;
       if (!message || typeof message.type !== 'string') return;
       if (message.type !== 'model-info' && (!activeRunRef.current || message.runId !== activeRunRef.current)) return;
       if (message.type === 'run-completed') {
         activeRunRef.current = null;
-        streamBufferRef.current = '';
         setMessages(previous => previous.map(item => item.isStreaming ? { ...item, isStreaming: false } : item));
         setIsLoading(false);
         clearedRef.current = false;
@@ -145,46 +81,17 @@ export function AiAssistantApp() {
 
       switch (message.type) {
         case 'chat-response-chunk': {
-          if (message.done) {
-            const finalContent = streamBufferRef.current;
-            streamBufferRef.current = '';
-            setMessages((prev) => {
-              const updated = [...prev];
-              const lastIdx = findLastStreamingIndex(updated);
-              if (lastIdx >= 0) {
-                updated[lastIdx] = {
-                  ...updated[lastIdx],
-                  content: finalContent,
-                  isStreaming: false,
-                };
-              }
-              return updated;
-            });
-
-          } else {
-            streamBufferRef.current += message.chunk;
-            setMessages((prev) => {
-              const updated = [...prev];
-              const lastIdx = findLastStreamingIndex(updated);
-              if (lastIdx >= 0) {
-                updated[lastIdx] = {
-                  ...updated[lastIdx],
-                  content: streamBufferRef.current,
-                };
-              }
-              return updated;
-            });
-          }
+          setMessages(previous => previous.map(item => item.isStreaming
+            ? { ...item, content: item.content + message.chunk, isStreaming: !message.done }
+            : item));
           break;
         }
 
         case 'chat-response-new': {
-          // A new assistant placeholder is needed after tool results
-          streamBufferRef.current = '';
           setMessages((prev) => [
             ...prev,
             {
-              id: `ai-${Date.now()}`,
+              id: crypto.randomUUID(),
               role: 'assistant',
               content: '',
               isStreaming: true,
@@ -195,49 +102,27 @@ export function AiAssistantApp() {
         }
 
         case 'dismiss-streaming': {
-          // Remove the empty streaming placeholder when AI only returned tool calls
-          // NOTE: Do NOT set isLoading(false) here — the agentic loop is still running
-          // (processing tool calls, then calling the API again). isLoading is set to false
-          // only when the final chat-response-chunk arrives with done:true.
-          streamBufferRef.current = '';
           setMessages((prev) => prev.filter((m) => !(m.isStreaming && !m.content)));
           break;
         }
 
-        case 'tool-call-request': {
-          const tc = message.toolCall as ToolCallData;
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `tool-req-${tc.id}`,
-              role: 'tool-request',
-              content: '',
-              toolCall: tc,
-            },
-          ]);
-          // Ensure the full tool card (including buttons) is scrolled into view
-          setTimeout(() => {
-            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-          }, 100);
-          break;
-        }
-
+        case 'tool-call-request':
         case 'tool-call-executing': {
-          const tc = message.toolCall as ToolCallData;
-          setMessages(previous => {
-            const id = 'tool-req-' + tc.id;
-            if (previous.some(item => item.id === id)) return previous.map(item => item.id === id ? { ...item, role: 'tool-executing' as const } : item);
-            return [...previous, { id, role: 'tool-executing', content: '', toolCall: tc }];
-          });
+          const { toolCall, runId } = message;
+          const id = runId + ':' + toolCall.id;
+          const role = message.type === 'tool-call-request' ? 'tool-request' : 'tool-executing';
+          const card: ChatMessage = { id, role, content: '', toolCall };
+          setMessages(previous => previous.some(item => item.id === id)
+            ? previous.map(item => item.id === id ? card : item)
+            : [...previous, card]);
           break;
         }
 
         case 'tool-call-result': {
           const { id, success, output } = message;
           setMessages((prev) => {
-            // Replace the executing card with result
             return prev.map((m) =>
-              m.id === `tool-req-${id}`
+              m.id === message.runId + ':' + id
                 ? {
                     ...m,
                     role: 'tool-result' as const,
@@ -281,10 +166,8 @@ export function AiAssistantApp() {
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
-
-  // Signal ready
   useEffect(() => {
-    postMessage({ type: 'ready' } as any);
+    postMessage({ type: 'ready' });
   }, []);
 
   const handleSubmit = useCallback(() => {
@@ -301,18 +184,17 @@ export function AiAssistantApp() {
     };
 
     const assistantPlaceholder: ChatMessage = {
-      id: `ai-${Date.now()}`,
+      id: crypto.randomUUID(),
       role: 'assistant',
       content: '',
       isStreaming: true,
     };
 
-    streamBufferRef.current = '';
     setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
     setInput('');
     setIsLoading(true);
 
-    postMessage({ type: 'chat-request', text, runId } as any);
+    postMessage({ type: 'chat-request', text, runId });
   }, [input, isLoading]);
 
   const handleKeyDown = useCallback(
@@ -327,14 +209,12 @@ export function AiAssistantApp() {
 
   const handleClear = useCallback(() => {
     setMessages([]);
-    streamBufferRef.current = '';
     clearedRef.current = !!activeRunRef.current;
-    postMessage({ type: 'clear-chat', runId: activeRunRef.current } as any);
+    postMessage({ type: 'clear-chat', runId: activeRunRef.current });
   }, []);
 
   return (
     <div className="ai-assistant">
-      {/* Header */}
       <div className="ai-header">
         <div className="ai-header-title">
           <span className="ai-header-icon" style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -352,8 +232,6 @@ export function AiAssistantApp() {
           </button>
         )}
       </div>
-
-      {/* Messages */}
       <div className="ai-messages">
         {messages.length === 0 ? (
           <div className="ai-welcome">
@@ -384,7 +262,6 @@ export function AiAssistantApp() {
           </div>
         ) : (
           messages.map((msg) => {
-            // Tool call cards
             if (msg.role === 'tool-request' || msg.role === 'tool-executing' || msg.role === 'tool-result') {
               return (
                 <ToolCallCard
@@ -393,8 +270,6 @@ export function AiAssistantApp() {
                 />
               );
             }
-
-            // Regular chat messages
             return (
               <div
                 key={msg.id}
@@ -429,10 +304,7 @@ export function AiAssistantApp() {
         )}
         <div ref={messagesEndRef} style={{ height: '32px', flexShrink: 0 }} />
       </div>
-
-      {/* Input */}
       <div className="ai-input-area">
-        {/* Model picker dropdown (opens upward) */}
         {showModelPicker && modelInfo?.availableModels && modelInfo.availableModels.length > 0 && (
           <div className="ai-model-picker">
             <div className="ai-model-picker-header">Model</div>
@@ -441,7 +313,7 @@ export function AiAssistantApp() {
                 key={m.id}
                 className={`ai-model-picker-item ${m.id === modelInfo.selectedModelId ? 'selected' : ''}`}
                 onClick={() => {
-                  postMessage({ type: 'select-model', modelId: m.id } as any);
+                  postMessage({ type: 'select-model', modelId: m.id });
                   setShowModelPicker(false);
                 }}
               >
@@ -451,8 +323,6 @@ export function AiAssistantApp() {
             ))}
           </div>
         )}
-
-        {/* Model selector bar */}
         <div className="ai-input-toolbar">
           {modelInfo && (
             <button
@@ -461,7 +331,7 @@ export function AiAssistantApp() {
                 if (modelInfo.availableModels && modelInfo.availableModels.length > 0) {
                   setShowModelPicker(!showModelPicker);
                 } else {
-                  postMessage({ type: 'open-settings' } as any);
+                  postMessage({ type: 'open-settings' });
                 }
               }}
               title={`Provider: ${modelInfo.provider}\nModel: ${modelInfo.model}\nClick to change`}
@@ -474,8 +344,6 @@ export function AiAssistantApp() {
             </button>
           )}
         </div>
-
-        {/* Text input + send */}
         <div className="ai-input-row">
           <textarea
             ref={inputRef}
@@ -489,7 +357,7 @@ export function AiAssistantApp() {
           />
           <button
             className="ai-send-btn"
-            onClick={isLoading ? () => postMessage({ type: 'cancel-chat', runId: activeRunRef.current } as any) : handleSubmit}
+            onClick={isLoading ? () => postMessage({ type: 'cancel-chat', runId: activeRunRef.current }) : handleSubmit}
             disabled={!isLoading && !input.trim()}
             title={isLoading ? 'Stop agent' : 'Send message'}
           >
@@ -505,8 +373,6 @@ export function AiAssistantApp() {
   );
 }
 
-// ── Tool Call Confirmation Card ────────────────────────────────
-
 interface ToolCallCardProps {
   msg: ChatMessage;
 }
@@ -515,8 +381,7 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
   const tc = msg.toolCall;
   if (!tc) return null;
 
-  const label = TOOL_LABELS[tc.name] || tc.name;
-  const icon = TOOL_ICONS[tc.name] || '🔧';
+  const [icon, label] = TOOLS[tc.name];
   const params = formatToolArgs(tc.args);
   const isPending = msg.role === 'tool-request';
   const isExecuting = msg.role === 'tool-executing';
@@ -528,7 +393,6 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
         isPending ? 'pending' : isExecuting ? 'executing' : isDone ? 'done' : ''
       } ${isDone && msg.toolResult ? (msg.toolResult.success ? 'success' : 'error') : ''}`}
     >
-      {/* Header */}
       <div className="ai-tool-header">
         <span className="ai-tool-icon">{icon}</span>
         <span className="ai-tool-name">{label}</span>
@@ -545,14 +409,10 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
           <span className="ai-tool-badge error">✗ Failed</span>
         )}
       </div>
-
-      {/* Reason */}
       <div className="ai-tool-reason">
         <span className="ai-tool-reason-label">Reason:</span>
         <span>{tc.reason}</span>
       </div>
-
-      {/* Parameters */}
       {params.length > 0 && (
         <div className="ai-tool-params">
           {params.map(([key, value]) => (
@@ -563,15 +423,11 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
           ))}
         </div>
       )}
-
-      {/* Danger warning */}
       {tc.isDangerous && isPending && (
         <div className="ai-tool-warning">
           [Warning] This is a destructive action that may not be easily undone.
         </div>
       )}
-
-      {/* Action buttons (only for pending) */}
       {isPending && (
         <div className="ai-tool-actions" style={{ marginTop: '8px', width: '100%', textAlign: 'center' }}>
           <span style={{ fontSize: '11px', color: '#8b949e', fontStyle: 'italic' }}>
@@ -579,16 +435,12 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
           </span>
         </div>
       )}
-
-      {/* Execution spinner */}
       {isExecuting && (
         <div className="ai-tool-executing">
           <span className="ai-tool-spinner" />
           <span>Running...</span>
         </div>
       )}
-
-      {/* Result */}
       {isDone && msg.toolResult && (
         <div className={`ai-tool-output ${msg.toolResult.success ? 'success' : 'error'}`}>
           <pre>{msg.toolResult.output}</pre>
@@ -596,14 +448,4 @@ function ToolCallCard({ msg }: ToolCallCardProps) {
       )}
     </div>
   );
-}
-
-/** Find the index of the last streaming assistant message */
-function findLastStreamingIndex(messages: ChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'assistant' && messages[i].isStreaming) {
-      return i;
-    }
-  }
-  return -1;
 }

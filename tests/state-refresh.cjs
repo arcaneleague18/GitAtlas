@@ -1,29 +1,16 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const Module = require('node:module');
-const esbuild = require('esbuild');
 
 async function loadEngine() {
-  const result = await esbuild.build({
-    entryPoints: ['src/engine/state-engine.ts'], bundle: true, write: false, platform: 'node', format: 'cjs',
-    plugins: [{ name: 'vscode-stub', setup(build) {
-      build.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'mock' }));
-      build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: `
-        export class EventEmitter {
-          listeners = new Set();
-          event = fn => { this.listeners.add(fn); return { dispose: () => this.listeners.delete(fn) }; };
-          fire(value) { for (const listener of this.listeners) listener(value); }
-          dispose() { this.listeners.clear(); }
-        }
-        export const workspace = { getConfiguration: () => ({ get: (key, fallback) => fallback }) };
-      ` }));
-    } }],
-  });
-  const mod = new Module(path.resolve('state-test.cjs'));
-  mod.paths = module.paths;
-  mod._compile(result.outputFiles[0].text, path.resolve('state-test.cjs'));
-  return mod.exports.RepositoryStateEngine;
+  class EventEmitter {
+    listeners = new Set();
+    event = fn => { this.listeners.add(fn); return { dispose: () => this.listeners.delete(fn) }; };
+    fire(value) { for (const listener of this.listeners) listener(value); }
+    dispose() { this.listeners.clear(); }
+  }
+  const workspace = { getConfiguration: () => ({ get: (_key, fallback) => fallback }) };
+  return (await load('src/engine/state-engine.ts', { EventEmitter, workspace })).RepositoryStateEngine;
 }
 
 function gitService() {

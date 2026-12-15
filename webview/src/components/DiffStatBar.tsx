@@ -1,14 +1,3 @@
-/**
- * DiffStatBar — Displays per-file diff statistics.
- *
- * Features:
- * - Horizontal bar with green (insertions) / red (deletions) proportional segments
- * - File path with extension-based icon
- * - Shows +/- counts
- * - Compact rendering for the inspector panel
- * - Clickable to open diff view
- */
-
 import React, { ReactNode } from 'react';
 import GlobeIcon from '../../../resources/icons/globe.svg';
 import { postMessage } from '../vscode';

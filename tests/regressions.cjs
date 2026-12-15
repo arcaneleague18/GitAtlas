@@ -1,25 +1,10 @@
 const test = require('node:test');
+const { load } = require('./helpers/load.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const Module = require('node:module');
-const esbuild = require('esbuild');
-
-async function load(entry) {
-  const result = await esbuild.build({
-    entryPoints: [entry], bundle: true, write: false, platform: 'node', format: 'cjs',
-    plugins: [{ name: 'vscode-stub', setup(build) {
-      build.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'stub' }));
-      build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'module.exports = {};' }));
-    } }],
-  });
-  const mod = new Module(path.resolve(entry));
-  mod.paths = module.paths;
-  mod._compile(result.outputFiles[0].text, path.resolve(entry));
-  return mod.exports;
-}
 
 test('saved commit identity overrides author and committer without modifying config and preserves backdating', async () => {
   const { GitService } = await load('src/services/git.service.ts');
@@ -225,4 +210,44 @@ test('lost commit cleanup deletes only requested HEAD entries and checks recover
     assert.equal(git('reflog', 'show', '--format=%H', 'main'), branchLog);
     assert.equal(git('reflog', '--format=%H'), [base, ids[0], base].join('\n'));
     assert.equal(git('rev-parse', 'HEAD'), base);
+  }));
+
+test('stage and discard affect only the literal file even for option and glob names', () =>
+  withGitRepo(async (service, git, root) => {
+    const files = ['--all', '[a].txt', 'a.txt'];
+    for (const file of files) fs.writeFileSync(path.join(root, file), 'original');
+    git('add', '.');
+    git('commit', '-m', 'files');
+    for (const file of files) fs.writeFileSync(path.join(root, file), 'changed');
+    await service.stageFile('--all');
+    assert.equal(git('diff', '--cached', '--name-only'), '--all');
+    await service.discardFile('[a].txt');
+    assert.equal(fs.readFileSync(path.join(root, '[a].txt'), 'utf8'), 'original');
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'changed');
+  }));
+
+test('interactive rebase preserves later reword messages through an edit pause', () =>
+  withGitRepo(async (service, git, root) => {
+    const base = git('rev-parse', 'HEAD');
+    for (const name of ['first', 'second']) {
+      fs.writeFileSync(path.join(root, name), name);
+      git('add', name);
+      git('commit', '-m', name);
+    }
+    const items = await service.getRebaseCommits(base);
+    assert.deepEqual(items.map(item => item.subject), ['base', 'first', 'second']);
+    items[1].action = 'edit';
+    items[2].action = 'reword';
+    items[2].newMessage = 'Changed subject\n\nMore detail';
+    const invalid = await service.executeInteractiveRebase('missing-revision', items);
+    assert.equal(invalid.success, false);
+    const result = await service.executeInteractiveRebase(base, items);
+    assert.equal(result.paused, true, result.error);
+    await assert.rejects(service.deleteCommit(base));
+    await service.rebaseContinue();
+    assert.equal(git('log', '-1', '--format=%B'), items[2].newMessage);
+    git('config', 'core.abbrev', '5');
+    git('config', 'rebase.abbreviateCommands', 'true');
+    await service.rewordCommitMessage(git('rev-parse', 'HEAD^'), 'Renamed', false);
+    assert.equal(git('log', '-3', '--format=%s'), 'Changed subject\nRenamed\nbase');
   }));

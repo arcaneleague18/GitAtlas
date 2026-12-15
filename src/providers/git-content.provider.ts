@@ -1,47 +1,32 @@
 import * as vscode from 'vscode';
 import type { GitService } from '../services/git.service.js';
 
-/**
- * Provides read-only documents for Git files at specific commits.
- * 
- * URI Scheme: gitvis
- * URI Path: The file path relative to repo root, or absolute (will be resolved)
- * URI Query: ?ref=hash
- */
-export class GitContentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
+export class GitContentProvider implements vscode.TextDocumentContentProvider {
   static readonly scheme = 'gitvis';
-  
-  private _onDidChange = new vscode.EventEmitter<vscode.Uri>();
-  readonly onDidChange = this._onDidChange.event;
-  private disposables: vscode.Disposable[] = [];
 
-  constructor(private gitService: GitService) {
-    this.disposables.push(
-      vscode.workspace.registerTextDocumentContentProvider(GitContentProvider.scheme, this)
+  constructor(private readonly gitService: GitService) {}
+
+  static async showDiff(hash: string, filePath: string): Promise<void> {
+    const revision = (ref: string) => vscode.Uri.from({
+      scheme: GitContentProvider.scheme,
+      path: '/' + filePath,
+      query: JSON.stringify({ filePath, ref }),
+    });
+    const fileName = filePath.split('/').pop() ?? filePath;
+    await vscode.commands.executeCommand(
+      'vscode.diff', revision(hash + '~1'), revision(hash), `${fileName} (${hash.slice(0, 7)})`
     );
   }
 
-  provideTextDocumentContent = async (uri: vscode.Uri): Promise<string> => {
+  async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     try {
-      const query = decodeURIComponent(uri.query);
-      const { ref, filePath } = JSON.parse(query);
-      if (!ref || !filePath) {
-        return ' ';
-      }
-
-      // We expect filePath to already be relative to the repository root
-      const content = await this.gitService.show(ref, filePath);
-      return content || ' ';
-    } catch (e) {
-      console.error('GitContentProvider error for URI:', uri.toString(), e);
-      // If the file doesn't exist at this ref (e.g. newly added file), return empty string.
-      // This allows vscode.diff to show it as an added file.
+      // VS Code has already decoded the query, including literal '%' in filenames.
+      const { ref, filePath } = JSON.parse(uri.query);
+      return ref && filePath ? await this.gitService.show(ref, filePath) || ' ' : ' ';
+    } catch (error) {
+      // Added or deleted files have no blob on one side of the diff.
+      console.error('GitContentProvider error for URI:', uri.toString(), error);
       return ' ';
     }
-  };
-
-  dispose() {
-    this._onDidChange.dispose();
-    this.disposables.forEach(d => d.dispose());
   }
 }
