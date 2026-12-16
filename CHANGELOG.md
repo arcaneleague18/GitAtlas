@@ -2,7 +2,11 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
-## [0.2.9] - Unreleased
+## [0.2.9] - 2026-12-16
+
+### Added
+- **Git blame** opens an organized view with grouped author, date and commit details beside line numbers and source code. Use **Show Git Blame** in the editor or **Blame** in the commit inspector.
+- **Undo and redo** restore the most recent supported local graph action during the current session. Use the toolbar arrows or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z with the graph focused. Git Atlas checks the repository before restoring and stops if the state has changed. Remote actions, discarded files and lost commit cleanup are excluded.
 
 ### Fixed
 - **Lost commit cleanup** now handles gaps in Git’s reflog numbering without reporting a false “HEAD reflog changed” error.

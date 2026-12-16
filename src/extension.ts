@@ -103,6 +103,7 @@ export async function activate(
   const repoRoot = await gitService.getRepositoryRoot();
   if (repoRoot) {
     treeView.title = path.basename(repoRoot);
+    context.subscriptions.push(GitContentProvider.registerBlame(gitService, repoRoot));
   }
   
   context.subscriptions.push(treeView);

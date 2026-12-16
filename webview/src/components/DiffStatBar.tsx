@@ -49,6 +49,12 @@ function DiffStatBarComponent({ stat, maxChanges, commitHash }: DiffStatBarProps
         )}
       </div>
       <div className="diff-stat-numbers">
+        {commitHash && !stat.isBinary && (
+          <button type="button" title="Show Git blame at this commit" onClick={event => {
+            event.stopPropagation();
+            postMessage({ type: 'show-blame', commitHash, filePath: stat.path });
+          }}>Blame</button>
+        )}
         {stat.isBinary ? (
           <span className="diff-stat-binary">BIN</span>
         ) : (

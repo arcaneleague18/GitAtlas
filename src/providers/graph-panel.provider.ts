@@ -249,6 +249,23 @@ export class GraphPanelProvider extends DisposableBase {
         break;
       }
 
+      case 'show-blame':
+        if (typeof message.filePath === 'string' && typeof message.commitHash === 'string' &&
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(message.commitHash)) {
+          const { filePath, commitHash } = message;
+          let ref = commitHash;
+          try {
+            await this.gitService.exec(['cat-file', '-e', ref + ':' + filePath]);
+          } catch {
+            ref += '~1';
+            await this.gitService.exec(['cat-file', '-e', ref + ':' + filePath]);
+            void vscode.window.showInformationMessage('Git Atlas is showing blame before the file was deleted.');
+          }
+          const editor = await vscode.window.showTextDocument(GitContentProvider.revision(ref, filePath));
+          if (editor === vscode.window.activeTextEditor) await vscode.commands.executeCommand('gitAtlas.toggleBlame');
+        }
+        break;
+
       case 'show-diff':
         if (message.commitHash && message.filePath) {
           await GitContentProvider.showDiff(message.commitHash, message.filePath);

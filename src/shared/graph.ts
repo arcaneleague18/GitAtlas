@@ -330,6 +330,7 @@ export type WebviewToExtensionMessage =
   | { type: 'action-requested'; action: ActionKind; nodeId: string; args?: ActionArgs }
   | { type: 'open-file'; path: string }
   | { type: 'show-diff'; commitHash: string; filePath: string }
+  | { type: 'show-blame'; commitHash: string; filePath: string }
   | { type: 'refresh' }
   | { type: 'restore-action'; revision: number; direction: 'undo' | 'redo' }
   | {

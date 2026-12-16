@@ -463,6 +463,21 @@
 }
 
 /* ── DiffStatBar ──────────────────────────────────────────────── */
+.diff-stat-numbers button {
+  padding: 2px 5px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.diff-stat-numbers button:hover {
+  color: var(--text-primary);
+  border-color: var(--border-accent);
+}
+
 .diff-stat-row {
   display: grid;
   grid-template-columns: 1fr auto 60px;
@@ -514,6 +529,7 @@
 
 .diff-stat-numbers {
   display: flex;
+  align-items: center;
   gap: 4px;
   font-family: var(--font-mono);
   font-size: 10px;

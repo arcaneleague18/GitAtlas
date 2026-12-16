@@ -165,6 +165,33 @@ export class GitService {
     this.outputChannel.appendLine('[GitService] Initialized new git repository.');
   }
 
+  async blame(root: string, file: string, ref?: string) {
+    if (ref && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})(?:~1)?$/.test(ref)) throw new Error('Invalid blame revision.');
+    if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) throw new Error('Choose a file in this repository.');
+    const { stdout } = await execFileAsync(this.gitPath, [
+      '--literal-pathspecs', 'blame', '--incremental', '--encoding=UTF-8', ...(ref ? [ref] : []), '--', file,
+    ], { cwd: root, maxBuffer: MAX_BUFFER, windowsHide: true, timeout: 30000 });
+    // Incremental blame emits metadata only once per commit, in discovery order.
+    type Attribution = { hash: string; author: string; date: string; summary: string };
+    const commits = new Map<string, Attribution>();
+    const lines: Attribution[] = [];
+    let current: Attribution | undefined;
+    for (const line of stdout.split(/\r?\n/)) {
+      const header = /^([0-9a-f]{40,64}) \d+ (\d+) (\d+)$/.exec(line);
+      if (header) {
+        const [, hash, start, count] = header;
+        current = commits.get(hash) ?? { hash, author: '', date: '', summary: '' };
+        commits.set(hash, current);
+        for (let i = 0; i < Number(count); i++) lines[Number(start) - 1 + i] = current;
+      } else if (current) {
+        if (line.startsWith('author ')) current.author = line.slice(7);
+        if (line.startsWith('author-time ')) current.date = new Date(Number(line.slice(12)) * 1000).toLocaleDateString();
+        if (line.startsWith('summary ')) current.summary = line.slice(8);
+      }
+    }
+    return lines;
+  }
+
   async getRepositoryRoot(): Promise<string> {
     const root = await this.exec(['rev-parse', '--show-toplevel']);
     return root.trim();
@@ -449,6 +476,8 @@ export class GitService {
         'diff-tree',
         '--no-commit-id',
         '--numstat',
+        '-z',
+        '--no-renames',
         '--root',
         '-m',
         '--first-parent',
@@ -456,7 +485,7 @@ export class GitService {
         commitHash,
       ]);
 
-      const lines = output.split('\n').filter((l) => l.trim().length > 0);
+      const lines = output.split('\0').filter(Boolean);
       const stats: DiffFileStat[] = [];
 
       for (const line of lines) {
@@ -464,7 +493,7 @@ export class GitService {
         if (parts.length >= 3) {
           const insStr = parts[0]!.trim();
           const delStr = parts[1]!.trim();
-          const path = parts.slice(2).join('\t').trim();
+          const path = parts.slice(2).join('\t');
 
           const isBinary = insStr === '-' || delStr === '-';
           stats.push({

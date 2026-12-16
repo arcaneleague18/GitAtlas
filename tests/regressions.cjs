@@ -303,6 +303,28 @@ test('branch, switch and squash merge round trip without replaying commands', ()
     assert.equal(git('show', 'topic:feature'), 'topic');
   }));
 
+test('blame maps disjoint lines, working edits and historical revisions for literal file names', () =>
+  withGitRepo(async (service, git, root) => {
+    const name = '-[notes] café %.txt';
+    const write = middle => fs.writeFileSync(path.join(root, name), 'first\n' + middle + '\nlast\n');
+    write('original');
+    git('add', '.');
+    git('commit', '-m', 'initial text');
+    const original = git('rev-parse', 'HEAD');
+    assert.equal((await service.getDiffStats(original))[0].path, name);
+    write('changed');
+    git('commit', '-am', 'edit middle');
+    const lines = await service.blame(root, name);
+    assert.deepEqual(lines.map(line => line.hash), [original, git('rev-parse', 'HEAD'), original]);
+    assert.equal(lines[2].author, 'Graph Test');
+    assert.equal(lines[1].summary, 'edit middle');
+    write('pending');
+    assert.match((await service.blame(root, name))[1].hash, /^0+$/);
+    assert.equal((await service.blame(root, name, original))[1].summary, 'initial text');
+    await assert.rejects(service.blame(root, '../outside'), /repository/);
+    await assert.rejects(service.blame(root, name, '--help'), /revision/);
+  }));
+
 test('stage and discard affect only the literal file even for option and glob names', () =>
   withGitRepo(async (service, git, root) => {
     const files = ['--all', '[a].txt', 'a.txt'];

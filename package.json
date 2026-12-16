@@ -2,7 +2,7 @@
   "name": "git-atlas",
   "displayName": "Git Atlas",
   "description": "Transform Git into an interactive visual state machine graph. Understand Git through visualization, not commands.",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "publisher": "varunkarli",
   "license": "MIT",
   "repository": {
@@ -61,6 +61,12 @@
     },
     "commands": [
       {
+        "command": "gitAtlas.toggleBlame",
+        "title": "Show Git Blame",
+        "category": "Git Atlas",
+        "icon": "$(person)"
+      },
+      {
         "command": "gitAtlas.openGraph",
         "title": "Open Commit Graph",
         "category": "Git Atlas",
@@ -92,6 +98,20 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "gitAtlas.toggleBlame",
+          "when": "resourceScheme == file || resourceScheme == gitvis",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gitAtlas.toggleBlame",
+          "when": "resourceScheme == file || resourceScheme == gitvis",
+          "group": "git"
+        }
+      ],
       "view/title": [
         {
           "command": "gitAtlas.openGraph",
