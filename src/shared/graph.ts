@@ -365,6 +365,7 @@ export type WebviewToExtensionMessage =
   | { type: 'search-file-in-history'; filePath: string }
   | { type: 'purge-file-from-history'; filePath: string }
   | { type: 'check-mergeability'; nodeId: string; ref: string; action?: 'merge' | 'rebase' }
+  | { type: 'inspect-conflict'; ref: string; filePath: string; headHash: string }
   | { type: 'check-push-status'; nodeId: string; branch?: string }
   | { type: 'rebase-continue' }
   | { type: 'rebase-skip' }

@@ -575,6 +575,40 @@ export class GitService {
     return (await this.getStatus()).conflicted.map(file => file.path);
   }
 
+  async inspectConflict(ref: string, file: string, expectedHead: string) {
+    if (typeof ref !== 'string' || !ref || typeof file !== 'string' || !file ||
+        path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) throw new Error('Invalid conflict preview request.');
+    const resolve = async (revision: string) =>
+      (await this.exec(['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'])).trim();
+    const current = await resolve('HEAD');
+    if (current !== expectedHead) throw new Error('HEAD changed. Refresh the action preview and inspect again.');
+    const incoming = await resolve(ref);
+    let output: string;
+    try {
+      output = await this.exec(['-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree', '--name-only', '-z', current, incoming]);
+    } catch (error: any) {
+      if (error.code !== 1 || typeof error.stdout !== 'string') throw error;
+      output = error.stdout;
+    }
+    const [tree, ...records] = output.split('\0');
+    const files = records.slice(0, records.indexOf(''));
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) || !files.includes(file)) {
+      throw new Error('This file no longer has a predicted conflict. Refresh the action preview.');
+    }
+    const blob = async (revision: string) => {
+      const entry = await this.exec(['--literal-pathspecs', 'ls-tree', '-z', revision, '--', file]);
+      if (!entry) return undefined;
+      const match = /^\d+ blob ([a-f0-9]+)\t/.exec(entry);
+      if (!match) throw new Error('This conflict involves a directory or submodule. Inspect its commits in the graph.');
+      return match[1];
+    };
+    const [ours, preview] = await Promise.all([blob(current), blob(tree)]);
+    if (await resolve('HEAD') !== current || await resolve(ref) !== incoming) {
+      throw new Error('Repository changed while inspecting. Refresh the action preview.');
+    }
+    return { ours, preview };
+  }
+
   checkMergeability(ref: string, action: 'merge' | 'rebase' = 'merge') {
     return checkMergeability(this, ref, action);
   }

@@ -2,6 +2,11 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Inspect predicted conflicts** from each conflicting file in an action preview. A read-only comparison shows current content beside Git's predicted result, including conflict markers and base content for text conflicts, without starting a merge or changing the working tree.
+
 ## [0.2.9] - 2026-12-16
 
 ### Added

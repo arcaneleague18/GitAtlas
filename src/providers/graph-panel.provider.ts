@@ -416,6 +416,17 @@ export class GraphPanelProvider extends DisposableBase {
         break;
       }
 
+      case 'inspect-conflict': {
+        const { ours, preview } = await this.gitService.inspectConflict(message.ref, message.filePath, message.headHash);
+        const uri = (blob?: string) => vscode.Uri.from({
+          scheme: GitContentProvider.scheme, path: '/' + message.filePath,
+          query: JSON.stringify({ blob: blob ?? null }),
+        });
+        await vscode.commands.executeCommand('vscode.diff', uri(ours), uri(preview),
+          message.filePath + ' — Current ↔ Predicted conflict (base included)', { preview: true });
+        break;
+      }
+
       case 'check-mergeability': {
         const result = await this.gitService.checkMergeability(message.ref, message.action);
         this.postMessage({

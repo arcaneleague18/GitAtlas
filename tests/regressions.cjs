@@ -303,6 +303,36 @@ test('branch, switch and squash merge round trip without replaying commands', ()
     assert.equal(git('show', 'topic:feature'), 'topic');
   }));
 
+test('conflict inspection shows both changes and base without touching repository state', () =>
+  withGitRepo(async (service, git, root) => {
+    const file = 'conflict file.txt';
+    const write = text => fs.writeFileSync(path.join(root, file), text + '\n');
+    write('original');
+    git('add', '.');
+    git('commit', '-m', 'base file');
+    git('switch', '-c', 'topic');
+    write('incoming change');
+    git('commit', '-am', 'incoming');
+    git('switch', 'main');
+    write('current change');
+    git('commit', '-am', 'current');
+    const head = git('rev-parse', 'HEAD');
+    write('uncommitted work');
+    git('add', '.');
+    const before = [git('status', '--porcelain'), git('write-tree'), fs.readFileSync(path.join(root, file), 'utf8')];
+    const result = await service.inspectConflict('topic', file, head);
+    const preview = git('cat-file', 'blob', result.preview);
+    assert.match(preview, /<<<<<<< /);
+    for (const text of ['original', 'current change', 'incoming change']) assert.ok(preview.includes(text));
+    assert.equal(git('cat-file', 'blob', result.ours), 'current change');
+    assert.deepEqual([git('status', '--porcelain'), git('write-tree'), fs.readFileSync(path.join(root, file), 'utf8')], before);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.equal(fs.existsSync(path.join(root, '.git', 'MERGE_HEAD')), false);
+    await assert.rejects(service.inspectConflict('topic', file, '0'.repeat(40)), /HEAD changed/);
+    await assert.rejects(service.inspectConflict('topic', '../outside', head), /Invalid/);
+    await assert.rejects(service.inspectConflict('main', file, head), /no longer/);
+  }));
+
 test('blame maps disjoint lines, working edits and historical revisions for literal file names', () =>
   withGitRepo(async (service, git, root) => {
     const name = '-[notes] café %.txt';

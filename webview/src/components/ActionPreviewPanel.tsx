@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { postMessage } from '../vscode';
 import { motion } from 'framer-motion';
 import type { ValidAction, ActionArgs, MergeStrategy, MergeabilityResult, NodeDetails, PushStatusResult } from '../types';
 
@@ -216,6 +217,14 @@ function ActionPreviewPanelComponent({
             <div key={i} className="mergeability-conflict-file">
               <span className="mergeability-conflict-icon">{isPushOrCommit ? '!' : '⚠'}</span>
               <span>{f}</span>
+              <button type="button" className="conflict-inspect-button"
+                title="Compare current content with the predicted conflict without merging"
+                onClick={() => postMessage({
+                  type: 'inspect-conflict', filePath: f, headHash,
+                  ref: isPushOrCommit ? pushStatus?.remoteBranch ?? '' :
+                    nodeDetails.kind === 'branch' || nodeDetails.kind === 'remote-branch'
+                      ? nodeDetails.label : nodeDetails.hash ?? nodeDetails.nodeId,
+                })}>Inspect</button>
             </div>
           ))}
         </div>

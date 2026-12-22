@@ -1589,6 +1589,7 @@
 }
 
 .mergeability-conflict-file {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1596,6 +1597,22 @@
   font-size: 11px;
   font-family: var(--font-mono);
   color: var(--text-primary);
+}
+
+.conflict-inspect-button {
+  margin-left: auto;
+  padding: 3px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.conflict-inspect-button:hover {
+  border-color: var(--border-accent);
+  background: var(--bg-hover);
 }
 
 .mergeability-conflict-icon {

@@ -115,7 +115,13 @@ export class GitContentProvider implements vscode.TextDocumentContentProvider {
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     try {
       // VS Code has already decoded the query, including literal '%' in filenames.
-      const { ref, filePath } = JSON.parse(uri.query);
+      const query = JSON.parse(uri.query);
+      if ('blob' in query) {
+        if (query.blob === null) return '';
+        if (typeof query.blob !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(query.blob)) throw new Error('Invalid preview blob.');
+        return this.gitService.exec(['cat-file', 'blob', query.blob]);
+      }
+      const { ref, filePath } = query;
       return ref && filePath ? await this.gitService.show(ref, filePath) || ' ' : ' ';
     } catch (error) {
       // Added or deleted files have no blob on one side of the diff.
