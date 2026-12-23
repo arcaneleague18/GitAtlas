@@ -465,7 +465,7 @@ export class GraphPanelProvider extends DisposableBase {
       }
 
       case 'get-rebase-commits': {
-        const commits = await this.gitService.getRebaseCommits(message.baseRef);
+        const commits = await this.gitService.getRebaseCommits(message.baseRef, message.includeBase);
         this.postMessage({
           type: 'rebase-commits-result',
           baseRef: message.baseRef,

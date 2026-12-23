@@ -673,11 +673,14 @@ export class GitService {
     }
   }
 
-  async getRebaseCommits(baseRef: string): Promise<RebaseCommitItem[]> {
+  async getRebaseCommits(baseRef: string, includeBase = false): Promise<RebaseCommitItem[]> {
     try {
       const { hash, parent } = await this.resolveCommit(baseRef);
-      const range = parent ? hash + '..HEAD' : 'HEAD';
+      const range = parent ? (includeBase ? parent : hash) + '..HEAD' : 'HEAD';
       const commits = await readCommits(this, undefined, ['--reverse', range]);
+      if (includeBase && (commits[0]?.hash !== hash || commits.some(c => c.parentHashes.length > 1))) {
+        throw new Error('Select a linear range ending at HEAD.');
+      }
       return commits.map(({ hash, shortHash, message, author, authorEmail, timestamp }) => ({
         hash, shortHash, subject: message, author, authorEmail, timestamp, action: 'pick',
       }));
@@ -690,7 +693,7 @@ export class GitService {
   async executeInteractiveRebase(
     baseRef: string,
     items: RebaseCommitItem[],
-    options?: { autostash?: boolean; rebaseMerges?: boolean }
+    options?: { includeBase?: boolean; autostash?: boolean; rebaseMerges?: boolean }
   ): Promise<{ success: boolean; paused?: boolean; error?: string }> {
     if (await this.rebaseDirectory()) return { success: false, error: 'Finish or abort the current rebase first.' };
     try {
@@ -698,7 +701,15 @@ export class GitService {
       const args = ['rebase', '-i'];
       if (options?.autostash ?? true) args.push('--autostash');
       if (options?.rebaseMerges) args.push('--rebase-merges');
-      args.push(parent ? hash : '--root');
+      {
+        const expected = await this.getRebaseCommits(baseRef, options?.includeBase);
+        const hashes = new Set(items.map(item => item.hash));
+        if (hashes.size !== items.length || expected.length !== items.length ||
+            expected.some(item => !hashes.has(item.hash)) || items.some(item => !item.hash.startsWith(item.shortHash) || !item.shortHash) || !items.some(item => item.action !== 'drop')) {
+          throw new Error('History changed or invalid selection. Reopen interactive rebase.');
+        }
+      }
+      args.push(parent ? (options?.includeBase ? parent : hash) : '--root');
       await withTodoEditor(items, async env => { await this.exec(args, undefined, env); });
       // An edit step exits successfully but leaves the rebase in progress.
       return await this.rebaseDirectory() ? { success: true, paused: true } : { success: true };

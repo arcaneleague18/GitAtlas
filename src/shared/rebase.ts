@@ -11,3 +11,20 @@ export function normalizeRebase(items: readonly RebaseCommitItem[]): RebaseCommi
     index === first && needsPreviousCommit(item.action) ? { ...item, action: 'pick' } : item
   );
 }
+
+export function applyRebaseAction(items: RebaseCommitItem[], selected: ReadonlySet<string>, action: RebaseAction) {
+  const group = items.filter(item => selected.has(item.hash));
+  if (!group.length) return items;
+  if (needsPreviousCommit(action)) {
+    if (group.length < 2) return items;
+    const index = items.indexOf(group[0]!);
+    const rest = items.filter(item => !selected.has(item.hash));
+    rest.splice(index, 0, ...group.map((item, i): RebaseCommitItem => ({
+      ...item, action: i ? action : 'pick',
+    })));
+    return rest;
+  }
+  return normalizeRebase(items.map(item => selected.has(item.hash)
+    ? { ...item, action, newMessage: action === 'reword' ? item.newMessage ?? item.subject : item.newMessage }
+    : item));
+}

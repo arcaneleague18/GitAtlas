@@ -36,6 +36,7 @@ export interface GraphStoreState {
   branchCount: number;
   hasMore: boolean;
   showLostCommits: boolean;
+  rebaseSelection: ReadonlySet<string>;
   lostSelection: ReadonlySet<string> | null;
   toggleLostSelection: () => void;
   clickNode: (nodeId: string, multi: boolean) => void;
@@ -83,6 +84,7 @@ function selection(nodeId: string | null, lostSelection: ReadonlySet<string> | n
     selectedNodeDetails: null,
     validActions: [],
     previewState: null,
+    rebaseSelection: new Set<string>(),
     lostSelection,
   };
 }
@@ -131,6 +133,8 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
       set({
         nodes: seedInitialGeometry(layoutedNodes),
         edges: layoutedEdges,
+        ...(graph.headHash !== get().headHash || graph.currentBranch !== get().currentBranch
+          ? { rebaseSelection: new Set<string>() } : {}),
         headHash: graph.headHash,
         currentBranch: graph.currentBranch,
         repositoryState: graph.state,
@@ -182,6 +186,14 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
       if (next.has(nodeId)) next.delete(nodeId);
       else next.add(nodeId);
       set(selection(null, next));
+    } else if (multi && !lostSelection && graphNodes.get(nodeId)?.kind === 'commit') {
+      const { selectedNodeId, rebaseSelection } = get();
+      const next = new Set(rebaseSelection);
+      if (selectedNodeId && graphNodes.get(selectedNodeId)?.kind === 'commit' && !isLost(graphNodes, selectedNodeId)) {
+        next.add(selectedNodeId);
+      }
+      if (!next.delete(nodeId)) next.add(nodeId);
+      set({ ...selection(null), rebaseSelection: next });
     } else if (!lostSelection) {
       selectNode(nodeId);
     }

@@ -394,3 +394,25 @@ test('interactive rebase preserves later reword messages through an edit pause',
     await service.rewordCommitMessage(git('rev-parse', 'HEAD^'), 'Renamed', false);
     assert.equal(git('log', '-3', '--format=%s'), 'Changed subject\nRenamed\nbase');
   }));
+
+for (const action of ['squash', 'fixup', 'drop']) {
+  test('graph rebase ' + action + ' respects selection order, gaps and stale history', () =>
+    withGitRepo(async (service, git, root) => {
+      const { applyRebaseAction } = await load('src/shared/rebase.ts');
+      for (const name of ['one', 'gap', 'three']) {
+        fs.writeFileSync(path.join(root, name), name);
+        git('add', name);
+        git('commit', '-m', name);
+      }
+      const base = git('rev-parse', 'HEAD~2');
+      const items = await service.getRebaseCommits(base, true);
+      const plan = applyRebaseAction(items, new Set([items[2].hash, base]), action);
+      const result = await service.executeInteractiveRebase(base, plan, { includeBase: true });
+      assert.equal(result.success, true, result.error);
+      assert.equal(git('log', '--format=%s'), action === 'drop' ? 'gap\nbase' : 'gap\none\nbase');
+      assert.equal(git('log', '--format=%B').includes('three'), action === 'squash');
+      const head = git('rev-parse', 'HEAD');
+      assert.equal((await service.executeInteractiveRebase(base, plan, { includeBase: true })).success, false);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+    }));
+}

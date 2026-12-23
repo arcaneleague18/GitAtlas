@@ -400,3 +400,26 @@
   color: #bc8cff;
   font-weight: bold;
 }
+
+.graph-rebase-selection, .rebase-bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.graph-rebase-selection {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.interactive-rebase-row[data-selected="true"] {
+  outline: 2px solid var(--vscode-focusBorder, #58a6ff);
+}

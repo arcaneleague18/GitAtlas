@@ -373,8 +373,8 @@ export type WebviewToExtensionMessage =
   | { type: 'merge-abort' }
   | { type: 'merge-continue' }
   | { type: 'resolve-conflicts' }
-  | { type: 'get-rebase-commits'; baseRef: string; headRef?: string }
-  | { type: 'execute-interactive-rebase'; baseRef: string; items: RebaseCommitItem[]; options?: { autostash?: boolean; rebaseMerges?: boolean } };
+  | { type: 'get-rebase-commits'; baseRef: string; headRef?: string; includeBase?: boolean }
+  | { type: 'execute-interactive-rebase'; baseRef: string; items: RebaseCommitItem[]; options?: { includeBase?: boolean; autostash?: boolean; rebaseMerges?: boolean } };
 
 export interface SerializedGraph extends Omit<RepositoryGraph, 'nodes'> {
   history?: { revision: number; direction: 'undo' | 'redo'; label: string };

@@ -28,6 +28,7 @@ export function NodeInspector() {
     githubContext,
     headHash,
     currentBranch,
+    rebaseSelection,
     graphNodes,
     commitCount,
     repositoryState,
@@ -100,6 +101,7 @@ export function NodeInspector() {
         break;
       case 'interactive-rebase-result':
         if (msg.success) {
+          if (rebaseSelection.size) closeInspector();
           setIsInteractiveRebaseOpen(false);
           setInteractiveRebaseCommits([]);
         }
@@ -120,7 +122,7 @@ export function NodeInspector() {
     setInteractiveRebaseCommits([]);
     setIsFetchingRebaseCommits(false);
     setRebaseCommitsError(undefined);
-  }, [selectedNodeDetails?.nodeId]);
+  }, [selectedNodeDetails?.nodeId, rebaseSelection]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -130,14 +132,14 @@ export function NodeInspector() {
           setInteractiveRebaseCommits([]);
         } else if (pendingAction) {
           setPendingAction(null);
-        } else if (isInspectorOpen) {
+        } else if (isInspectorOpen || rebaseSelection.size) {
           closeInspector();
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isInspectorOpen, closeInspector, pendingAction, isInteractiveRebaseOpen]);
+  }, [rebaseSelection, isInspectorOpen, closeInspector, pendingAction, isInteractiveRebaseOpen]);
 
   const openInteractiveRebaseModal = useCallback((ref: string, label: string) => {
     setInteractiveRebaseBaseRef(ref);
@@ -149,8 +151,9 @@ export function NodeInspector() {
     postMessage({
       type: 'get-rebase-commits',
       baseRef: ref,
+      includeBase: rebaseSelection.size > 0,
     });
-  }, []);
+  }, [rebaseSelection]);
 
   const handleAction = useCallback(
     (kind: ActionKind, args?: ActionArgs) => {
@@ -286,7 +289,59 @@ export function NodeInspector() {
     ? Math.max(...details.diffStats.map((s) => s.insertions + s.deletions), 1)
     : 1;
 
+  const oldest = useMemo(() => {
+    let remaining = rebaseSelection.size;
+    let id = headHash;
+    while (remaining && id) {
+      const data = graphNodes.get(id)?.data;
+      if (data?.kind !== 'commit' || data.parentHashes.length > 1) break;
+      if (rebaseSelection.has(id) && --remaining === 0) return id;
+      id = data.parentHashes[0] ?? '';
+    }
+    return undefined;
+  }, [graphNodes, headHash, rebaseSelection]);
+
   return (
+    <>
+      {rebaseSelection.size > 0 && (
+        <div className="graph-rebase-selection glass">
+          <span>{rebaseSelection.size} selected</span>
+          {oldest ? (
+            <button className="interactive-rebase-btn interactive-rebase-btn-start"
+              onClick={() => openInteractiveRebaseModal(oldest, oldest.slice(0, 7))}>
+              Interactive Rebase
+            </button>
+          ) : <span>Select commits on HEAD after the last merge.</span>}
+          <button className="interactive-rebase-btn" onClick={closeInspector}>Clear</button>
+        </div>
+      )}
+      {createPortal(
+        <AnimatePresence>
+          {isInteractiveRebaseOpen && (
+            <InteractiveRebaseModal
+              baseRef={interactiveRebaseBaseRef}
+              targetLabel={interactiveRebaseTargetLabel}
+              initialSelection={rebaseSelection}
+              currentBranch={currentBranch}
+              commits={interactiveRebaseCommits}
+              isLoading={isFetchingRebaseCommits}
+              error={rebaseCommitsError}
+              onExecute={(items, options) => {
+                postMessage({
+                  type: 'execute-interactive-rebase',
+                  baseRef: interactiveRebaseBaseRef,
+                  items,
+                  options: { ...options, includeBase: rebaseSelection.size > 0 },
+                });
+              }}
+              onCancel={() => {
+                setIsInteractiveRebaseOpen(false);
+                setInteractiveRebaseCommits([]);
+              }}
+            />
+          )}
+        </AnimatePresence>, document.body
+      )}
     <AnimatePresence>
       {isInspectorOpen && (
         <motion.div
@@ -997,28 +1052,6 @@ export function NodeInspector() {
                           }
                         />
                       )}
-                      {isInteractiveRebaseOpen && (
-                        <InteractiveRebaseModal
-                          baseRef={interactiveRebaseBaseRef}
-                          targetLabel={interactiveRebaseTargetLabel}
-                          currentBranch={currentBranch}
-                          commits={interactiveRebaseCommits}
-                          isLoading={isFetchingRebaseCommits}
-                          error={rebaseCommitsError}
-                          onExecute={(items, options) => {
-                            postMessage({
-                              type: 'execute-interactive-rebase',
-                              baseRef: interactiveRebaseBaseRef,
-                              items,
-                              options,
-                            });
-                          }}
-                          onCancel={() => {
-                            setIsInteractiveRebaseOpen(false);
-                            setInteractiveRebaseCommits([]);
-                          }}
-                        />
-                      )}
                     </AnimatePresence>,
                     document.body
                   )}
@@ -1028,6 +1061,7 @@ export function NodeInspector() {
         </motion.div>
       )}
     </AnimatePresence>
+    </>
   );
 }
 

@@ -49,7 +49,13 @@ test('graph updates keep the repository total, discard stale selections and expo
   assert.equal(search.head.hash, 'current');
   assert.equal(search.search('V2')[0].hash, 'current');
   assert.equal(search.search('feature/example')[0].hash, 'current');
+  state.clickNode('current', true);
+  state.clickNode('session', true);
+  assert.deepEqual([...getState().rebaseSelection], ['current', 'session']);
+  state.clickNode('session', true);
+  assert.deepEqual([...getState().rebaseSelection], ['current']);
   state.clickNode('lost1', false);
+  assert.equal(getState().rebaseSelection.size, 0);
   state.clickNode('lost2', true);
   assert.deepEqual([...getState().lostSelection], ['lost1', 'lost2']);
   state.setNodeDetails({ nodeId: 'lost1' });

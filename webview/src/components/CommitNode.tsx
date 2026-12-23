@@ -11,7 +11,7 @@ import { getTimeAgo, getCommitGitHub } from '../commit-display';
 function CommitNodeComponent({ id, data }: NodeProps) {
   const [showTooltip, setShowTooltip] = useState(false);
   const nodeData = data as unknown as CommitCard;
-  const selected = useGraphStore(state => state.selectedNodeId === id);
+  const selected = useGraphStore(state => state.selectedNodeId === id || state.rebaseSelection.has(id));
   const validActionsCount = useGraphStore(state => selected ? state.validActions.length : 0);
   const marked = useGraphStore(state => state.lostSelection?.has(id));
   const githubContext = useGraphStore(state => state.githubContext);

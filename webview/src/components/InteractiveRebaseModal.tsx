@@ -1,4 +1,4 @@
-import { needsPreviousCommit, normalizeRebase } from '../../../src/shared/rebase';
+import { applyRebaseAction, needsPreviousCommit, normalizeRebase } from '../../../src/shared/rebase';
 import { useVSCodeMessage } from '../hooks/useVSCodeMessage';
 import { getTimeAgo } from '../commit-display';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -6,6 +6,7 @@ import { motion } from 'framer-motion';
 import type { RebaseCommitItem, RebaseAction } from '../types';
 
 interface InteractiveRebaseModalProps {
+  initialSelection: ReadonlySet<string>;
   baseRef: string;
   targetLabel?: string;
   currentBranch: string | null;
@@ -26,6 +27,7 @@ const ACTION_OPTIONS: { value: RebaseAction; label: string; description: string 
 ];
 
 function InteractiveRebaseModalComponent({
+  initialSelection,
   baseRef,
   targetLabel,
   currentBranch,
@@ -35,6 +37,7 @@ function InteractiveRebaseModalComponent({
   onExecute,
   onCancel,
 }: InteractiveRebaseModalProps) {
+  const [selected, setSelected] = useState(initialSelection);
   const [items, setItems] = useState<RebaseCommitItem[]>([]);
   const [autostash, setAutostash] = useState(true);
   const [rebaseMerges, setRebaseMerges] = useState(false);
@@ -43,10 +46,11 @@ function InteractiveRebaseModalComponent({
   const [executeError, setExecuteError] = useState<string | undefined>(undefined);
 
   useEffect(() => {
+    setSelected(initialSelection);
     setItems(normalizeRebase(commits));
     setIsExecuting(false);
     setExecuteError(undefined);
-  }, [commits]);
+  }, [commits, initialSelection]);
 
   useVSCodeMessage(msg => {
     if (msg.type !== 'interactive-rebase-result') return;
@@ -85,12 +89,20 @@ function InteractiveRebaseModalComponent({
   }, []);
 
   const handleReset = useCallback(() => {
+    setSelected(new Set());
     setItems(commits.map((c) => ({ ...c, action: 'pick', newMessage: undefined })));
     setExecuteError(undefined);
   }, [commits]);
 
   const firstRetained = items.findIndex(item => item.action !== 'drop');
-  const isValid = firstRetained !== -1;
+  const isValid = firstRetained !== -1 && !error;
+  function toggle(hash: string) {
+    setSelected(previous => {
+      const next = new Set(previous);
+      if (!next.delete(hash)) next.add(hash);
+      return next;
+    });
+  }
 
   const todoPreviewText = useMemo(() => items.map(item => {
     const target = item.shortHash + ' ' + item.subject;
@@ -129,7 +141,7 @@ function InteractiveRebaseModalComponent({
             <span className="interactive-rebase-icon">⤴</span>
             <span className="interactive-rebase-title">Interactive Rebase</span>
             <span className="interactive-rebase-badge">
-              onto {displayTarget}
+              {initialSelection.size ? 'from' : 'onto'} {displayTarget}
             </span>
             {currentBranch && (
               <span className="interactive-rebase-badge" style={{ background: 'rgba(63, 185, 80, 0.15)', color: '#3fb950' }}>
@@ -149,7 +161,21 @@ function InteractiveRebaseModalComponent({
         <div className="interactive-rebase-body">
           <div className="interactive-rebase-instructions">
             Reorder commits or change actions to rewrite the history of <strong>{currentBranch ?? 'HEAD'}</strong>.
-            Commits are executed from top to bottom.
+            Commits run top to bottom. Ctrl/Cmd-click rows or use the checkboxes to select commits.
+            Squash and fixup move selected commits together and fold them into the first selected row.
+            {selected.size > 0 && items.length > 0 && (
+              <div className="rebase-bulk">
+                <strong>{selected.size} selected</strong>
+                {ACTION_OPTIONS.map(({ value, label, description }) => (
+                  <button key={value} title={description} className="interactive-rebase-btn interactive-rebase-btn-reset"
+                    disabled={isExecuting || (needsPreviousCommit(value) && selected.size < 2)}
+                    onClick={() => setItems(previous => applyRebaseAction(previous, selected, value))}>
+                    {label}
+                  </button>
+                ))}
+                <button className="interactive-rebase-btn" onClick={() => setSelected(new Set())}>Clear</button>
+              </div>
+            )}
           </div>
 
           {isLoading ? (
@@ -174,8 +200,16 @@ function InteractiveRebaseModalComponent({
                 return (
                   <div
                     key={item.hash}
+                    data-selected={selected.has(item.hash)}
+                    onClick={event => {
+                      if ((event.ctrlKey || event.metaKey) && !(event.target as HTMLElement).closest('button,input,select')) {
+                        toggle(item.hash);
+                      }
+                    }}
                     className={`interactive-rebase-row ${item.action}`}
                   >
+                    <input type="checkbox" aria-label={'Select ' + item.shortHash}
+                      checked={selected.has(item.hash)} onChange={() => toggle(item.hash)} />
                     <div className="interactive-rebase-order-controls">
                       <button
                         className="interactive-rebase-order-btn"
