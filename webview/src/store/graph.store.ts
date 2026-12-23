@@ -58,7 +58,7 @@ export interface GraphStoreState {
   rankSpacing: number;
 
   setGraph: (graph: SerializedGraph) => Promise<void>;
-  focusNode: (nodeId: string) => void;
+  focusNode: (nodeId: string, openInspector?: boolean) => void;
   selectNode: (nodeId: string) => void;
   setTheme: (theme: 'dark' | 'light' | 'high-contrast') => void;
   setLoading: (loading: boolean) => void;
@@ -162,8 +162,10 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
     }
   },
 
-  focusNode: nodeId => {
-    if (get().selectedNodeId !== nodeId) set(selection(nodeId));
+  focusNode: (nodeId, openInspector = true) => {
+    if (get().selectedNodeId !== nodeId || get().isInspectorOpen !== openInspector) {
+      set({ ...selection(nodeId), isInspectorOpen: openInspector });
+    }
   },
 
   selectNode: nodeId => {

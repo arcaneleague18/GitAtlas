@@ -66,6 +66,14 @@ test('graph updates keep the repository total, discard stale selections and expo
   assert.deepEqual([...getState().lostSelection], ['lost2']);
   getState().selectNode('session');
   assert.deepEqual(sent, [{ type: 'node-selected', nodeId: 'lost1' }]);
+  getState().focusNode('current', false);
+  assert.equal(getState().selectedNodeId, 'current');
+  assert.equal(getState().isInspectorOpen, false);
+  getState().clickNode('current', false);
+  assert.equal(getState().isInspectorOpen, true);
+  getState().focusNode('current', false);
+  assert.equal(getState().isInspectorOpen, false);
+  assert.equal(getState().selectedNodeDetails, null);
   assert.equal(getState().commitCount, 12000);
   assert.equal(getState().showAgentSessions, false);
 });

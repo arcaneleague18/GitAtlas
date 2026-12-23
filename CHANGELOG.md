@@ -2,10 +2,14 @@
 
 All notable changes to the "git-atlas" extension will be documented in this file.
 
-## [Unreleased]
+## [0.2.10] - 2026-12-23
 
 ### Added
+- Ctrl/Cmd-click commits on the graph or in Interactive Rebase to apply squash, fixup, drop, pick, edit or reword in bulk. Review the sequence before starting.
 - **Inspect predicted conflicts** from each conflicting file in an action preview. A read-only comparison shows current content beside Git's predicted result, including conflict markers and base content for text conflicts, without starting a merge or changing the working tree.
+
+### Fixed
+- Find Commits & Tags and file/folder history search navigate to and highlight commits without opening the commit inspector automatically. Clicking a graph commit still opens its details.
 
 ## [0.2.9] - 2026-12-16
 

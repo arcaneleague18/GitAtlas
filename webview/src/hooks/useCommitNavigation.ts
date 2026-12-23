@@ -5,7 +5,7 @@ import { useGraphStore } from '../store/graph.store';
 export function useCommitNavigation() {
   const flow = useReactFlow();
   const viewport = useStoreApi();
-  const selectNode = useGraphStore(state => state.selectNode);
+  const focusNode = useGraphStore(state => state.focusNode);
   const frame = useRef<number | null>(null);
   useEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -14,7 +14,7 @@ export function useCommitNavigation() {
   return useCallback((hash: string) => {
     const node = flow.getNode(hash) ?? useGraphStore.getState().nodes.find(n => n.id === hash);
     if (!node) return;
-    selectNode(hash);
+    focusNode(hash, false);
     if (frame.current !== null) cancelAnimationFrame(frame.current);
 
     const { width, height } = viewport.getState();
@@ -44,5 +44,5 @@ export function useCommitNavigation() {
       frame.current = t < 1 ? requestAnimationFrame(step) : null;
     }
     frame.current = requestAnimationFrame(step);
-  }, [flow, viewport, selectNode]);
+  }, [flow, viewport, focusNode]);
 }
